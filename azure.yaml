@@ -1,0 +1,8 @@
+name: mentoring-match-agent
+metadata:
+  template: mentoring-match-agent@0.1.0
+services:
+  bot:
+    project: ./src/bot
+    language: python
+    host: appservice

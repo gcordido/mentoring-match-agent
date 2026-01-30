@@ -1,0 +1,6 @@
+{
+  "cognitiveServicesAccounts": "oai-",
+  "documentDBDatabaseAccounts": "cosmos-",
+  "resourcesResourceGroups": "rg-",
+  "webSitesBots": "bot-"
+}

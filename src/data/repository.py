@@ -1,0 +1,136 @@
+"""Cosmos DB repository for mentor and mentee data."""
+
+import os
+from typing import Optional
+from azure.cosmos import CosmosClient, PartitionKey
+from azure.cosmos.exceptions import CosmosResourceNotFoundError
+from azure.identity import DefaultAzureCredential
+
+from .models import MentorProfile, MenteeProfile, Match
+
+
+class CosmosRepository:
+    """Repository for interacting with Cosmos DB."""
+
+    def __init__(
+        self,
+        endpoint: Optional[str] = None,
+        key: Optional[str] = None,
+        database_name: str = "mentoring",
+    ):
+        self.endpoint = endpoint or os.getenv("COSMOS_ENDPOINT")
+        self.key = key or os.getenv("COSMOS_KEY")
+        self.database_name = database_name
+
+        if not self.endpoint:
+            raise ValueError("COSMOS_ENDPOINT is required")
+
+        # Use key if provided, otherwise use DefaultAzureCredential
+        if self.key:
+            self.client = CosmosClient(self.endpoint, credential=self.key)
+        else:
+            credential = DefaultAzureCredential()
+            self.client = CosmosClient(self.endpoint, credential=credential)
+
+        self.database = self.client.get_database_client(self.database_name)
+        self.mentors_container = self.database.get_container_client("mentors")
+        self.mentees_container = self.database.get_container_client("mentees")
+        self.matches_container = self.database.get_container_client("matches")
+
+    # Mentor operations
+    async def create_mentor(self, mentor: MentorProfile) -> MentorProfile:
+        """Create a new mentor profile."""
+        data = mentor.model_dump(by_alias=True)
+        data["partitionKey"] = mentor.partition_key
+        self.mentors_container.create_item(body=data)
+        return mentor
+
+    async def get_mentor(self, mentor_id: str) -> Optional[MentorProfile]:
+        """Get a mentor by ID."""
+        try:
+            item = self.mentors_container.read_item(item=mentor_id, partition_key="mentor")
+            return MentorProfile(**item)
+        except CosmosResourceNotFoundError:
+            return None
+
+    async def get_all_mentors(self) -> list[MentorProfile]:
+        """Get all mentors."""
+        query = "SELECT * FROM c WHERE c.partitionKey = 'mentor'"
+        items = list(self.mentors_container.query_items(query=query, enable_cross_partition_query=True))
+        return [MentorProfile(**item) for item in items]
+
+    async def get_available_mentors(self) -> list[MentorProfile]:
+        """Get mentors with available capacity."""
+        query = """
+            SELECT * FROM c 
+            WHERE c.partitionKey = 'mentor' 
+            AND c.current_mentees < c.max_mentees
+        """
+        items = list(self.mentors_container.query_items(query=query, enable_cross_partition_query=True))
+        return [MentorProfile(**item) for item in items]
+
+    async def update_mentor(self, mentor: MentorProfile) -> MentorProfile:
+        """Update a mentor profile."""
+        data = mentor.model_dump(by_alias=True)
+        data["partitionKey"] = mentor.partition_key
+        self.mentors_container.upsert_item(body=data)
+        return mentor
+
+    # Mentee operations
+    async def create_mentee(self, mentee: MenteeProfile) -> MenteeProfile:
+        """Create a new mentee profile."""
+        data = mentee.model_dump(by_alias=True)
+        data["partitionKey"] = mentee.partition_key
+        self.mentees_container.create_item(body=data)
+        return mentee
+
+    async def get_mentee(self, mentee_id: str) -> Optional[MenteeProfile]:
+        """Get a mentee by ID."""
+        try:
+            item = self.mentees_container.read_item(item=mentee_id, partition_key="mentee")
+            return MenteeProfile(**item)
+        except CosmosResourceNotFoundError:
+            return None
+
+    async def get_mentee_by_email(self, email: str) -> Optional[MenteeProfile]:
+        """Get a mentee by email."""
+        query = "SELECT * FROM c WHERE c.partitionKey = 'mentee' AND c.email = @email"
+        items = list(
+            self.mentees_container.query_items(
+                query=query,
+                parameters=[{"name": "@email", "value": email}],
+                enable_cross_partition_query=True,
+            )
+        )
+        if items:
+            return MenteeProfile(**items[0])
+        return None
+
+    async def update_mentee(self, mentee: MenteeProfile) -> MenteeProfile:
+        """Update a mentee profile."""
+        data = mentee.model_dump(by_alias=True)
+        data["partitionKey"] = mentee.partition_key
+        self.mentees_container.upsert_item(body=data)
+        return mentee
+
+    # Match operations
+    async def create_match(self, match: Match) -> Match:
+        """Create a new match record."""
+        data = match.model_dump(by_alias=True)
+        data["partitionKey"] = match.partition_key
+        self.matches_container.create_item(body=data)
+        return match
+
+    async def get_match_by_mentee(self, mentee_id: str) -> Optional[Match]:
+        """Get the match for a mentee."""
+        query = "SELECT * FROM c WHERE c.partitionKey = 'match' AND c.mentee_id = @mentee_id"
+        items = list(
+            self.matches_container.query_items(
+                query=query,
+                parameters=[{"name": "@mentee_id", "value": mentee_id}],
+                enable_cross_partition_query=True,
+            )
+        )
+        if items:
+            return Match(**items[0])
+        return None

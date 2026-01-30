@@ -1,0 +1,262 @@
+"""Tools for Foundry Agents to interact with Cosmos DB."""
+
+from typing import Optional
+import json
+
+from ..data.repository import CosmosRepository
+from ..data.models import MenteeProfile, MentorProfile, Match, WorkingStyle, Availability
+
+
+class MentorTools:
+    """
+    Tools that Foundry Agents can call to interact with the mentor database.
+    These are registered as functions/tools with the Agent Service.
+    """
+
+    def __init__(self, repository: CosmosRepository = None):
+        self._repository = repository
+
+    @property
+    def repository(self) -> CosmosRepository:
+        if self._repository is None:
+            self._repository = CosmosRepository()
+        return self._repository
+
+    async def get_available_mentors(self) -> str:
+        """
+        Get all mentors who have capacity for new mentees.
+        
+        Returns:
+            JSON string with list of available mentors and their profiles.
+        """
+        mentors = await self.repository.get_available_mentors()
+        
+        mentor_list = []
+        for m in mentors:
+            mentor_list.append({
+                "id": m.id,
+                "name": m.name,
+                "title": m.title,
+                "department": m.department,
+                "skills": m.skills,
+                "career_path": m.career_path,
+                "years_experience": m.years_experience,
+                "communication_preference": m.working_style.communication_preference.value,
+                "meeting_frequency": m.working_style.meeting_frequency.value,
+                "teaching_style": m.working_style.learning_style.value,
+                "timezone": m.availability.timezone,
+                "hours_per_month": m.availability.hours_per_month,
+                "current_mentees": m.current_mentees,
+                "max_mentees": m.max_mentees,
+                "bio": m.bio,
+            })
+        
+        return json.dumps({"available_mentors": mentor_list, "count": len(mentor_list)})
+
+    async def save_mentee_profile(
+        self,
+        name: str,
+        email: str,
+        skills: list[str],
+        learning_goals: list[str],
+        career_interests: str,
+        communication_preference: str,
+        meeting_frequency: str,
+        learning_style: str,
+        timezone: str,
+    ) -> str:
+        """
+        Save a mentee's profile to the database.
+        
+        Args:
+            name: Mentee's full name
+            email: Mentee's email address
+            skills: List of technical skills
+            learning_goals: List of learning objectives
+            career_interests: Description of career interests
+            communication_preference: async, sync, or flexible
+            meeting_frequency: weekly, biweekly, or monthly
+            learning_style: hands-on, observational, or structured
+            timezone: Mentee's timezone
+            
+        Returns:
+            JSON string with the created profile ID and confirmation.
+        """
+        from ..data.models import CommunicationPreference, MeetingFrequency, LearningStyle
+        from datetime import datetime
+
+        # Map string values to enums
+        comm_map = {"async": CommunicationPreference.ASYNC, "sync": CommunicationPreference.SYNC, "flexible": CommunicationPreference.FLEXIBLE}
+        freq_map = {"weekly": MeetingFrequency.WEEKLY, "biweekly": MeetingFrequency.BIWEEKLY, "monthly": MeetingFrequency.MONTHLY}
+        style_map = {"hands-on": LearningStyle.HANDS_ON, "observational": LearningStyle.OBSERVATIONAL, "structured": LearningStyle.STRUCTURED}
+
+        working_style = WorkingStyle(
+            communication_preference=comm_map.get(communication_preference.lower(), CommunicationPreference.FLEXIBLE),
+            meeting_frequency=freq_map.get(meeting_frequency.lower(), MeetingFrequency.BIWEEKLY),
+            learning_style=style_map.get(learning_style.lower(), LearningStyle.HANDS_ON),
+        )
+
+        mentee = MenteeProfile(
+            name=name,
+            email=email,
+            skills=skills,
+            learning_goals=learning_goals,
+            career_interests=career_interests,
+            working_style=working_style,
+            availability=Availability(timezone=timezone),
+            profile_completed_at=datetime.utcnow(),
+        )
+
+        await self.repository.create_mentee(mentee)
+
+        return json.dumps({
+            "success": True,
+            "mentee_id": mentee.id,
+            "message": f"Profile created for {name}",
+        })
+
+    async def create_match(
+        self,
+        mentee_id: str,
+        mentor_id: str,
+        confidence_score: float,
+        explanation: str,
+    ) -> str:
+        """
+        Create a match between a mentee and mentor.
+        
+        Args:
+            mentee_id: The mentee's profile ID
+            mentor_id: The matched mentor's ID
+            confidence_score: Match confidence (0.0 to 1.0)
+            explanation: Explanation of why this match was made
+            
+        Returns:
+            JSON string with match confirmation and details.
+        """
+        match = Match(
+            mentee_id=mentee_id,
+            mentor_id=mentor_id,
+            confidence_score=confidence_score,
+            match_explanation=explanation,
+        )
+
+        await self.repository.create_match(match)
+
+        # Update mentee with matched mentor
+        mentee = await self.repository.get_mentee(mentee_id)
+        if mentee:
+            mentee.matched_mentor_id = mentor_id
+            await self.repository.update_mentee(mentee)
+
+        # Update mentor's current mentee count
+        mentor = await self.repository.get_mentor(mentor_id)
+        if mentor:
+            mentor.current_mentees += 1
+            await self.repository.update_mentor(mentor)
+
+        return json.dumps({
+            "success": True,
+            "match_id": match.id,
+            "mentee_id": mentee_id,
+            "mentor_id": mentor_id,
+            "confidence_score": confidence_score,
+        })
+
+    async def get_mentor_details(self, mentor_id: str) -> str:
+        """
+        Get detailed information about a specific mentor.
+        
+        Args:
+            mentor_id: The mentor's profile ID
+            
+        Returns:
+            JSON string with mentor details.
+        """
+        mentor = await self.repository.get_mentor(mentor_id)
+        
+        if not mentor:
+            return json.dumps({"error": "Mentor not found", "mentor_id": mentor_id})
+
+        return json.dumps({
+            "id": mentor.id,
+            "name": mentor.name,
+            "email": mentor.email,
+            "title": mentor.title,
+            "department": mentor.department,
+            "skills": mentor.skills,
+            "career_path": mentor.career_path,
+            "years_experience": mentor.years_experience,
+            "bio": mentor.bio,
+            "timezone": mentor.availability.timezone,
+        })
+
+
+# Tool definitions for Foundry Agent Service registration
+TOOL_DEFINITIONS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "get_available_mentors",
+            "description": "Get all mentors who have capacity for new mentees. Returns their profiles including skills, experience, and working style preferences.",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "save_mentee_profile",
+            "description": "Save a mentee's profile to the database after gathering their information.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Mentee's full name"},
+                    "email": {"type": "string", "description": "Mentee's email address"},
+                    "skills": {"type": "array", "items": {"type": "string"}, "description": "List of technical skills"},
+                    "learning_goals": {"type": "array", "items": {"type": "string"}, "description": "List of learning objectives"},
+                    "career_interests": {"type": "string", "description": "Description of career interests and aspirations"},
+                    "communication_preference": {"type": "string", "enum": ["async", "sync", "flexible"], "description": "Preferred communication style"},
+                    "meeting_frequency": {"type": "string", "enum": ["weekly", "biweekly", "monthly"], "description": "Preferred meeting frequency"},
+                    "learning_style": {"type": "string", "enum": ["hands-on", "observational", "structured"], "description": "Preferred learning style"},
+                    "timezone": {"type": "string", "description": "Mentee's timezone"},
+                },
+                "required": ["name", "email", "skills", "learning_goals", "career_interests", "communication_preference", "meeting_frequency", "learning_style", "timezone"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_match",
+            "description": "Create a match between a mentee and their best-fit mentor.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "mentee_id": {"type": "string", "description": "The mentee's profile ID"},
+                    "mentor_id": {"type": "string", "description": "The matched mentor's ID"},
+                    "confidence_score": {"type": "number", "description": "Match confidence score from 0.0 to 1.0"},
+                    "explanation": {"type": "string", "description": "Explanation of why this mentor is the best match"},
+                },
+                "required": ["mentee_id", "mentor_id", "confidence_score", "explanation"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_mentor_details",
+            "description": "Get detailed information about a specific mentor by their ID.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "mentor_id": {"type": "string", "description": "The mentor's profile ID"},
+                },
+                "required": ["mentor_id"],
+            },
+        },
+    },
+]
