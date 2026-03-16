@@ -18,11 +18,11 @@ param openAiResourceName string = ''
 @description('Name of the Cosmos DB account')
 param cosmosDbAccountName string = ''
 
-@description('Name of the Bot Service')
-param botServiceName string = ''
+@description('Name of the Static Web App')
+param staticWebAppName string = ''
 
-@description('Microsoft App ID for the bot')
-param microsoftAppId string = ''
+@description('Azure AI Foundry project connection string')
+param aiProjectConnectionString string = ''
 
 var abbrs = loadJsonContent('./abbreviations.json')
 var resourceToken = toLower(uniqueString(subscription().id, environmentName, location))
@@ -57,15 +57,17 @@ module cosmosDb './modules/cosmosdb.bicep' = {
   }
 }
 
-// Bot Service
-module botService './modules/botservice.bicep' = {
-  name: 'botservice'
+// Static Web App (frontend + managed API)
+module staticWebApp './modules/staticwebapp.bicep' = {
+  name: 'staticwebapp'
   scope: rg
   params: {
-    name: !empty(botServiceName) ? botServiceName : '${abbrs.webSitesBots}${resourceToken}'
+    name: !empty(staticWebAppName) ? staticWebAppName : '${abbrs.staticSites}${resourceToken}'
     location: location
     tags: tags
-    microsoftAppId: microsoftAppId
+    openAiEndpoint: openAi.outputs.endpoint
+    cosmosEndpoint: cosmosDb.outputs.endpoint
+    aiProjectConnectionString: aiProjectConnectionString
   }
 }
 
@@ -75,4 +77,5 @@ output AZURE_TENANT_ID string = tenant().tenantId
 output RESOURCE_GROUP_NAME string = rg.name
 output AZURE_OPENAI_ENDPOINT string = openAi.outputs.endpoint
 output COSMOS_ENDPOINT string = cosmosDb.outputs.endpoint
-output BOT_SERVICE_NAME string = botService.outputs.name
+output STATIC_WEB_APP_NAME string = staticWebApp.outputs.name
+output STATIC_WEB_APP_ENDPOINT string = staticWebApp.outputs.endpoint

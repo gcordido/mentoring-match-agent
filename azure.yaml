@@ -2,7 +2,16 @@ name: mentoring-match-agent
 metadata:
   template: mentoring-match-agent@0.1.0
 services:
-  bot:
-    project: ./src/bot
+  web:
+    project: ./frontend
+    language: js
+    host: staticwebapp
+    dist: dist
+    hooks:
+      prepackage:
+        shell: sh
+        run: npm run build
+  api:
+    project: ./src/api
     language: python
-    host: appservice
+    host: staticwebapp

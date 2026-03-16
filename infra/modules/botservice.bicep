@@ -10,6 +10,12 @@ param tags object = {}
 @description('Microsoft App ID for the bot')
 param microsoftAppId string
 
+@description('Microsoft App Tenant ID for the bot')
+param microsoftAppTenantId string
+
+@description('Messaging endpoint URL')
+param messagingEndpoint string
+
 resource botService 'Microsoft.BotService/botServices@2022-09-15' = {
   name: name
   location: 'global'
@@ -23,7 +29,8 @@ resource botService 'Microsoft.BotService/botServices@2022-09-15' = {
     description: 'A bot for matching interns with mentors'
     msaAppId: microsoftAppId
     msaAppType: 'SingleTenant'
-    endpoint: 'https://${name}.azurewebsites.net/api/messages'
+    msaAppTenantId: microsoftAppTenantId
+    endpoint: messagingEndpoint
   }
 }
 
