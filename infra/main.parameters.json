@@ -8,11 +8,8 @@
     "location": {
       "value": "${AZURE_LOCATION}"
     },
-    "microsoftAppId": {
-      "value": "${microsoftAppId}"
-    },
-    "microsoftAppTenantId": {
-      "value": "${MICROSOFT_APP_TENANT_ID}"
+    "aiProjectConnectionString": {
+      "value": "${AZURE_AI_PROJECT_CONNECTION_STRING}"
     }
   }
 }

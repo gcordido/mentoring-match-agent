@@ -1,0 +1,4 @@
+{
+  "private": true,
+  "description": "Root package.json for azd — actual frontend is in frontend/"
+}

@@ -3,8 +3,8 @@
 from typing import Optional
 import json
 
-from ..data.repository import CosmosRepository
-from ..data.models import MenteeProfile, MentorProfile, Match, WorkingStyle, Availability
+from data.repository import CosmosRepository
+from data.models import MenteeProfile, MentorProfile, Match, WorkingStyle, Availability
 
 
 class MentorTools:
@@ -82,7 +82,7 @@ class MentorTools:
         Returns:
             JSON string with the created profile ID and confirmation.
         """
-        from ..data.models import CommunicationPreference, MeetingFrequency, LearningStyle
+        from data.models import CommunicationPreference, MeetingFrequency, LearningStyle
         from datetime import datetime
 
         # Map string values to enums

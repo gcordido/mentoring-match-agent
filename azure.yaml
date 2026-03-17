@@ -3,15 +3,34 @@ metadata:
   template: mentoring-match-agent@0.1.0
 services:
   web:
-    project: ./frontend
+    project: .
     language: js
     host: staticwebapp
-    dist: dist
+    dist: deploy
     hooks:
       prepackage:
         shell: sh
-        run: npm run build
-  api:
-    project: ./src/api
-    language: python
-    host: staticwebapp
+        run: |
+          # Build frontend
+          cd frontend && npm install && npm run build && cd ..
+
+          # Prepare combined deployment directory
+          rm -rf deploy
+          mkdir -p deploy/api
+
+          # Frontend build output
+          cp -r frontend/dist/* deploy/
+
+          # SWA config (must be in app root)
+          cp frontend/staticwebapp.config.json deploy/
+
+          # API code
+          cp src/api/function_app.py deploy/api/
+          cp src/api/orchestrator_factory.py deploy/api/
+          cp src/api/__init__.py deploy/api/
+          cp src/api/host.json deploy/api/
+          cp src/api/requirements.txt deploy/api/
+
+          # API dependencies (internal packages)
+          cp -r src/foundry_agents deploy/api/foundry_agents
+          cp -r src/data deploy/api/data

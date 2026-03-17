@@ -5,6 +5,10 @@
   },
   "routes": [
     {
+      "route": "/api/health",
+      "allowedRoles": ["anonymous"]
+    },
+    {
       "route": "/api/*",
       "allowedRoles": ["authenticated"]
     },
@@ -28,7 +32,8 @@
       "azureActiveDirectory": {
         "registration": {
           "openIdIssuer": "https://login.microsoftonline.com/717acbfa-5ca9-4725-ae98-de0406a99e1a/v2.0",
-          "clientIdSettingName": "AZURE_CLIENT_ID"
+          "clientIdSettingName": "AZURE_CLIENT_ID",
+          "clientSecretSettingName": "AZURE_CLIENT_SECRET"
         }
       }
     }

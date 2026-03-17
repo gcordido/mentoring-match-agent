@@ -57,3 +57,4 @@ src/api/local.settings.json
 
 # Copilot session state (local only)
 .copilot/
+deploy/

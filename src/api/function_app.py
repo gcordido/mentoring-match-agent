@@ -8,7 +8,7 @@ import json
 import logging
 import azure.functions as func
 
-from .orchestrator_factory import get_orchestrator
+from orchestrator_factory import get_orchestrator
 
 app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
 logger = logging.getLogger(__name__)
