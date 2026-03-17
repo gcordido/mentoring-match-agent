@@ -1,6 +1,6 @@
 # Mentoring Match Agent - Progress Document
 
-> **Last Updated:** 2026-03-17T21:46:00Z
+> **Last Updated:** 2026-03-17T22:55:00Z
 > **Project Location:** `/Users/gcordido/Local Documents/Projects/2026/mentoring-match-agent`
 > **GitHub Repo:** https://github.com/gcordido/mentoring-match-agent (private)
 > **Issues:** 16 open issues created from pending tasks
@@ -83,6 +83,10 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 | Provision SWA via `azd up` | ✅ Done | 2026-03-17 | `swa-7ixoc6nkkn3ho` at `icy-stone-09d17cd0f.1.azurestaticapps.net` |
 | Configure Entra ID for SWA | ✅ Done | 2026-03-17 | Redirect URI + AZURE_CLIENT_ID + AZURE_CLIENT_SECRET app settings |
 | Deploy frontend to SWA | ✅ Done | 2026-03-17 | Frontend serving at SWA endpoint (HTTP 200) |
+| Fix SWA managed functions 404 | ✅ Done | 2026-03-17 | Added postdeploy hook with `--api-language python --api-version 3.11`; lazy imports in function_app.py |
+| Fix Entra ID login | ✅ Done | 2026-03-17 | Changed to multi-tenant, enabled ID token issuance, added Graph User.Read permission |
+| Replace MSAL.js with SWA auth | ✅ Done | 2026-03-17 | Removed `@azure/msal-browser`/`@azure/msal-react`; frontend now uses `/.auth/me` + `/.auth/login/aad` |
+| Add @microsoft.com domain check | ✅ Done | 2026-03-17 | API layer checks `X-MS-CLIENT-PRINCIPAL` email domain; returns 403 for non-Microsoft accounts |
 
 ### Phase 4: Testing
 | Task | Status | Date | Notes |
@@ -276,7 +280,12 @@ Root cause: `azd deploy` called `swa deploy` without `--api-location`, `--api-la
 16. ✅ Verified live endpoint: `GET /api/health` returns HTTP 200 with `{"status": "ok"}`
 
 **Next immediate action:**
-1. Validate `/api/chat` and `/api/reset` from the SPA (authenticated endpoints)
+
+**NEW ISSUE: `/api/chat` returning error on first message (orchestrator init failure)**
+
+Login is working (SWA built-in auth with Entra ID multi-tenant, restricted to @microsoft.com in API layer). Chat UI loads. But the initial welcome message fails — likely the orchestrator can't initialize (missing `AZURE_AI_PROJECT_CONNECTION_STRING`, or Foundry SDK dependency install failure in managed functions runtime).
+
+1. Check if `AZURE_AI_PROJECT_CONNECTION_STRING` is populated in SWA app settings
 2. If chat/reset fails with 500, inspect SWA managed Functions logs (App Insights) for Python dependency/runtime issues (`azure-ai-projects`, `agent-framework-*`)
 3. If managed runtime remains unstable for Foundry dependencies, switch to **linked backend** (standalone Function App on Consumption plan)
 
@@ -291,5 +300,8 @@ Root cause: `azd deploy` called `swa deploy` without `--api-location`, `--api-la
 - Display Name: `mentoring-match-bot-dev`
 - App ID: `0eb453eb-8e2d-4a4e-9ae2-c607fddc492e`
 - Tenant ID: `717acbfa-5ca9-4725-ae98-de0406a99e1a`
-- Redirect URI: `https://icy-stone-09d17cd0f.1.azurestaticapps.net/.auth/login/aad/callback`
+- Redirect URIs: `/.auth/login/aad/callback` + base URL
+- Sign-in audience: `AzureADMultipleOrgs` (multi-tenant)
+- ID token issuance: enabled
+- API permissions: Microsoft Graph `User.Read` (admin consent granted)
 - Client secret: stored as SWA app setting `AZURE_CLIENT_SECRET`

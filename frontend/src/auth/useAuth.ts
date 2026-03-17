@@ -1,28 +1,56 @@
-import { useMsal } from "@azure/msal-react";
-import type { AccountInfo } from "@azure/msal-browser";
-import { loginRequest } from "./msalConfig";
+import { useState, useEffect } from "react";
+
+interface SwaClientPrincipal {
+  identityProvider: string;
+  userId: string;
+  userDetails: string;
+  userRoles: string[];
+  claims: { typ: string; val: string }[];
+}
+
+interface UserInfo {
+  id: string;
+  name: string;
+  email: string;
+}
 
 export function useAuth() {
-  const { instance, accounts } = useMsal();
+  const [user, setUser] = useState<UserInfo | null>(null);
+  const [loading, setLoading] = useState(true);
 
-  const account: AccountInfo | null = accounts[0] ?? null;
+  useEffect(() => {
+    fetch("/.auth/me")
+      .then((res) => res.json())
+      .then((data) => {
+        const principal: SwaClientPrincipal | null =
+          data.clientPrincipal ?? null;
+        if (principal) {
+          const email =
+            principal.claims?.find(
+              (c) =>
+                c.typ === "preferred_username" ||
+                c.typ ===
+                  "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress"
+            )?.val ?? principal.userDetails;
+          const name =
+            principal.claims?.find((c) => c.typ === "name")?.val ??
+            principal.userDetails;
+          setUser({ id: principal.userId, name, email });
+        }
+      })
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, []);
 
-  const login = async () => {
-    await instance.loginPopup(loginRequest);
+  const login = () => {
+    window.location.href = "/.auth/login/aad";
   };
 
-  const logout = async () => {
-    await instance.logoutPopup();
+  const logout = () => {
+    window.location.href = "/.auth/logout";
   };
 
-  const getUserInfo = () => {
-    if (!account) return null;
-    return {
-      id: account.localAccountId,
-      name: account.name ?? "User",
-      email: account.username ?? "",
-    };
-  };
+  const getUserInfo = () => user;
 
-  return { account, login, logout, getUserInfo, isAuthenticated: !!account };
+  return { account: user, login, logout, getUserInfo, isAuthenticated: !!user, loading };
 }

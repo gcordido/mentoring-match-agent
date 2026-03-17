@@ -4,12 +4,42 @@ Azure Functions API layer for the Mentoring Match Agent.
 This is the SWA Managed API — a thin HTTP shim over the Foundry orchestrator.
 """
 
+import base64
 import json
 import logging
 import azure.functions as func
 
 app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
 logger = logging.getLogger(__name__)
+
+ALLOWED_DOMAIN = "microsoft.com"
+
+
+def _get_user_email_from_principal(req: func.HttpRequest) -> str:
+    """Extract user email from SWA's X-MS-CLIENT-PRINCIPAL header."""
+    principal_b64 = req.headers.get("X-MS-CLIENT-PRINCIPAL", "")
+    if not principal_b64:
+        return ""
+    try:
+        principal = json.loads(base64.b64decode(principal_b64))
+        for claim in principal.get("claims", []):
+            if claim.get("typ") in ("preferred_username", "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress"):
+                return claim.get("val", "")
+    except Exception:
+        pass
+    return ""
+
+
+def _check_domain(req: func.HttpRequest) -> func.HttpResponse | None:
+    """Return a 403 response if the user's email is not from the allowed domain."""
+    email = _get_user_email_from_principal(req)
+    if not email or not email.lower().endswith(f"@{ALLOWED_DOMAIN}"):
+        return func.HttpResponse(
+            json.dumps({"error": f"Access restricted to @{ALLOWED_DOMAIN} accounts"}),
+            status_code=403,
+            mimetype="application/json",
+        )
+    return None
 
 
 async def _load_orchestrator():
@@ -27,6 +57,10 @@ async def chat(req: func.HttpRequest) -> func.HttpResponse:
 
     Returns: { "reply": "..." }
     """
+    denied = _check_domain(req)
+    if denied:
+        return denied
+
     try:
         body = req.get_json()
     except ValueError:
@@ -66,6 +100,10 @@ async def reset(req: func.HttpRequest) -> func.HttpResponse:
     POST /api/reset
     Clears the user's conversation thread and returns a welcome message.
     """
+    denied = _check_domain(req)
+    if denied:
+        return denied
+
     user_id = req.headers.get("X-MS-CLIENT-PRINCIPAL-ID", "anonymous")
 
     try:
