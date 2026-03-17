@@ -1,6 +1,6 @@
 # Mentoring Match Agent - Progress Document
 
-> **Last Updated:** 2026-03-17T20:45:00Z
+> **Last Updated:** 2026-03-17T21:46:00Z
 > **Project Location:** `/Users/gcordido/Local Documents/Projects/2026/mentoring-match-agent`
 > **GitHub Repo:** https://github.com/gcordido/mentoring-match-agent (private)
 > **Issues:** 16 open issues created from pending tasks
@@ -253,9 +253,9 @@ python -m src.data.seed
 
 ## Next Immediate Action
 
-**BLOCKER: SWA Managed Functions returning 404**
+**RESOLVED: SWA Managed Functions 404 — now returning HTTP 200**
 
-The Static Web App frontend deploys fine (HTTP 200), but the Python managed functions API returns 404 for all routes (e.g., `/api/health`). The SWA CLI deployment reports success and includes the API artifacts, but the functions aren't being served.
+Root cause: `azd deploy` called `swa deploy` without `--api-location`, `--api-language`, `--api-version` flags. The SWA CLI defaulted to Node 16 runtime, so Python Functions were never registered.
 
 **What's been done (2026-03-17):**
 1. ✅ Ran `azd up` — provisioned SWA (`swa-7ixoc6nkkn3ho`) + verified Cosmos DB + OpenAI
@@ -266,23 +266,26 @@ The Static Web App frontend deploys fine (HTTP 200), but the Python managed func
 6. ✅ Fixed Python imports (relative → absolute for cross-package refs)
 7. ✅ Removed `src/api/__init__.py` (Azure Functions v2 loads `function_app.py` directly)
 8. ✅ Deployed via `swa deploy` with `--api-language python --api-version 3.11`
+9. ✅ Removed stale `cp src/api/__init__.py` from `azure.yaml` prepackage hook (file no longer exists)
+10. ✅ Hardened API import paths in `src/api/orchestrator_factory.py` to support both source layout and packaged SWA layout
+11. ✅ Made orchestrator import lazy (`orchestrator_factory`) so API route registration doesn't fail at startup due Foundry imports
+12. ✅ Made `function_app.py` lazily load orchestrator and return explicit `500` init errors for `/api/chat` and `/api/reset`
+13. ✅ Verified local smoke checks: `pytest` passes (3/3), API modules compile, packaging layout includes `function_app.py`, `host.json`, `requirements.txt`, `foundry_agents/`, and `data/`
+14. ✅ Added `postdeploy` hook in `azure.yaml` to re-run `swa deploy` with explicit Python API flags (`--api-location deploy/api --api-language python --api-version 3.11`)
+15. ✅ Ran `azd deploy --service web` — postdeploy hook deploys API correctly
+16. ✅ Verified live endpoint: `GET /api/health` returns HTTP 200 with `{"status": "ok"}`
 
-**To debug next session:**
-1. Run `az staticwebapp functions list --name swa-7ixoc6nkkn3ho --resource-group rg-dev` to see if functions are registered
-2. Check SWA function app logs in Azure Portal → SWA → Functions → App Insights
-3. Possible causes:
-   - SWA managed functions might have startup errors (import failures, missing deps)
-   - The `requirements.txt` has beta packages (`azure-ai-projects`, `agent-framework-*`) that might fail to install
-   - The `host.json` extension bundle might need updating
-   - The `staticwebapp.config.json` `platform.apiRuntime` might not be picked up correctly
-4. Fallback: If managed functions don't work, switch to **linked backend** (standalone Function App on Consumption plan — no VM quota needed)
+**Next immediate action:**
+1. Validate `/api/chat` and `/api/reset` from the SPA (authenticated endpoints)
+2. If chat/reset fails with 500, inspect SWA managed Functions logs (App Insights) for Python dependency/runtime issues (`azure-ai-projects`, `agent-framework-*`)
+3. If managed runtime remains unstable for Foundry dependencies, switch to **linked backend** (standalone Function App on Consumption plan)
 
 **Deployed resources (in `rg-dev`):**
 - Cosmos DB: `cosmos-7ixoc6nkkn3ho`
 - Azure OpenAI: `oai-7ixoc6nkkn3ho` (with `gpt-4o` deployment)
 - Static Web App: `swa-7ixoc6nkkn3ho` → `https://icy-stone-09d17cd0f.1.azurestaticapps.net`
   - Frontend: ✅ Serving (HTTP 200)
-  - API (managed functions): ❌ 404 — not responding
+  - API (managed functions): ✅ `/api/health` returning HTTP 200
 
 **Entra ID App Registration:**
 - Display Name: `mentoring-match-bot-dev`

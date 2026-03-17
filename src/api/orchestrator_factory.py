@@ -8,20 +8,25 @@ so we lazily initialize the orchestrator once and reuse it.
 import asyncio
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
 
-# Ensure src/ is on the path so foundry_agents and data packages are importable
-_src_dir = str(Path(__file__).resolve().parent.parent)
-if _src_dir not in sys.path:
-    sys.path.insert(0, _src_dir)
+if TYPE_CHECKING:
+    from foundry_agents.orchestrator import MentoringOrchestrator
 
-from foundry_agents.orchestrator import MentoringOrchestrator  # noqa: E402
+# Support both source layout (src/api + src/foundry_agents) and packaged layout
+# (api/function_app.py + api/foundry_agents) used by SWA managed functions.
+_api_dir = Path(__file__).resolve().parent
+_candidate_paths = (_api_dir, _api_dir.parent)
+for _path in _candidate_paths:
+    _path_str = str(_path)
+    if _path_str not in sys.path:
+        sys.path.insert(0, _path_str)
 
-_orchestrator: Optional[MentoringOrchestrator] = None
+_orchestrator: Optional["MentoringOrchestrator"] = None
 _lock = asyncio.Lock()
 
 
-async def get_orchestrator() -> MentoringOrchestrator:
+async def get_orchestrator() -> "MentoringOrchestrator":
     """Get or create the singleton orchestrator instance."""
     global _orchestrator
 
@@ -29,6 +34,8 @@ async def get_orchestrator() -> MentoringOrchestrator:
         async with _lock:
             # Double-check after acquiring lock
             if _orchestrator is None:
+                from foundry_agents.orchestrator import MentoringOrchestrator
+
                 _orchestrator = MentoringOrchestrator()
                 await _orchestrator.setup_agents()
 

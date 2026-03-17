@@ -8,10 +8,14 @@ import json
 import logging
 import azure.functions as func
 
-from orchestrator_factory import get_orchestrator
-
 app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
 logger = logging.getLogger(__name__)
+
+
+async def _load_orchestrator():
+    from orchestrator_factory import get_orchestrator
+
+    return await get_orchestrator()
 
 
 @app.route(route="chat", methods=["POST"])
@@ -37,7 +41,16 @@ async def chat(req: func.HttpRequest) -> func.HttpResponse:
     user_email = body.get("userEmail", "")
     message = body.get("message", "")
 
-    orchestrator = await get_orchestrator()
+    try:
+        orchestrator = await _load_orchestrator()
+    except Exception as exc:
+        logger.exception("Failed to initialize orchestrator: %s", exc)
+        return func.HttpResponse(
+            json.dumps({"error": "API initialization failure"}),
+            status_code=500,
+            mimetype="application/json",
+        )
+
     response = await orchestrator.process_message(user_id, user_name, user_email, message)
 
     return func.HttpResponse(
@@ -63,7 +76,16 @@ async def reset(req: func.HttpRequest) -> func.HttpResponse:
     user_name = body.get("userName", "User")
     user_email = body.get("userEmail", "")
 
-    orchestrator = await get_orchestrator()
+    try:
+        orchestrator = await _load_orchestrator()
+    except Exception as exc:
+        logger.exception("Failed to initialize orchestrator: %s", exc)
+        return func.HttpResponse(
+            json.dumps({"error": "API initialization failure"}),
+            status_code=500,
+            mimetype="application/json",
+        )
+
     await orchestrator.reset_thread(user_id)
     response = await orchestrator.process_message(user_id, user_name, user_email, "")
 
