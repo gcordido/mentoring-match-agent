@@ -42,14 +42,14 @@ def _check_domain(req: func.HttpRequest) -> func.HttpResponse | None:
     return None
 
 
-async def _load_orchestrator():
+def _load_orchestrator():
     from orchestrator_factory import get_orchestrator
 
-    return await get_orchestrator()
+    return get_orchestrator()
 
 
 @app.route(route="chat", methods=["POST"])
-async def chat(req: func.HttpRequest) -> func.HttpResponse:
+def chat(req: func.HttpRequest) -> func.HttpResponse:
     """
     POST /api/chat
     Body: { "message": "...", "userName": "...", "userEmail": "..." }
@@ -76,7 +76,7 @@ async def chat(req: func.HttpRequest) -> func.HttpResponse:
     message = body.get("message", "")
 
     try:
-        orchestrator = await _load_orchestrator()
+        orchestrator = _load_orchestrator()
     except Exception as exc:
         logger.exception("Failed to initialize orchestrator: %s", exc)
         return func.HttpResponse(
@@ -85,7 +85,7 @@ async def chat(req: func.HttpRequest) -> func.HttpResponse:
             mimetype="application/json",
         )
 
-    response = await orchestrator.process_message(user_id, user_name, user_email, message)
+    response = orchestrator.process_message(user_id, user_name, user_email, message)
 
     return func.HttpResponse(
         json.dumps({"reply": response}),
@@ -95,7 +95,7 @@ async def chat(req: func.HttpRequest) -> func.HttpResponse:
 
 
 @app.route(route="reset", methods=["POST"])
-async def reset(req: func.HttpRequest) -> func.HttpResponse:
+def reset(req: func.HttpRequest) -> func.HttpResponse:
     """
     POST /api/reset
     Clears the user's conversation thread and returns a welcome message.
@@ -115,7 +115,7 @@ async def reset(req: func.HttpRequest) -> func.HttpResponse:
     user_email = body.get("userEmail", "")
 
     try:
-        orchestrator = await _load_orchestrator()
+        orchestrator = _load_orchestrator()
     except Exception as exc:
         logger.exception("Failed to initialize orchestrator: %s", exc)
         return func.HttpResponse(
@@ -124,8 +124,8 @@ async def reset(req: func.HttpRequest) -> func.HttpResponse:
             mimetype="application/json",
         )
 
-    await orchestrator.reset_thread(user_id)
-    response = await orchestrator.process_message(user_id, user_name, user_email, "")
+    orchestrator.reset_thread(user_id)
+    response = orchestrator.process_message(user_id, user_name, user_email, "")
 
     return func.HttpResponse(
         json.dumps({"reply": response}),
@@ -135,7 +135,7 @@ async def reset(req: func.HttpRequest) -> func.HttpResponse:
 
 
 @app.route(route="health", methods=["GET"])
-async def health(req: func.HttpRequest) -> func.HttpResponse:
+def health(req: func.HttpRequest) -> func.HttpResponse:
     """GET /api/health — simple liveness check."""
     return func.HttpResponse(
         json.dumps({"status": "ok"}),

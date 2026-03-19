@@ -3,8 +3,12 @@
 from typing import Optional
 import json
 
-from data.repository import CosmosRepository
-from data.models import MenteeProfile, MentorProfile, Match, WorkingStyle, Availability
+try:
+    from data.repository import CosmosRepository
+    from data.models import MenteeProfile, MentorProfile, Match, WorkingStyle, Availability
+except ImportError:
+    from src.data.repository import CosmosRepository
+    from src.data.models import MenteeProfile, MentorProfile, Match, WorkingStyle, Availability
 
 
 class MentorTools:

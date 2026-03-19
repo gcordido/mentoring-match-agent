@@ -8,8 +8,8 @@ export default function LoginPage() {
     <div className="login-container">
       <h1>🎓 Mentoring Match</h1>
       <p>
-        Get matched with the perfect mentor for your internship program.
-        Sign in with your organizational account to get started.
+        Get matched with the perfect mentor.
+        Sign in with your @microsoft.com account to get started.
       </p>
       <button className="btn-login" onClick={login}>
         Sign in with Microsoft

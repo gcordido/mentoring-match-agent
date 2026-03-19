@@ -5,8 +5,8 @@ Azure Functions may reuse the same process across invocations,
 so we lazily initialize the orchestrator once and reuse it.
 """
 
-import asyncio
 import sys
+import threading
 from pathlib import Path
 from typing import Optional, TYPE_CHECKING
 
@@ -23,20 +23,20 @@ for _path in _candidate_paths:
         sys.path.insert(0, _path_str)
 
 _orchestrator: Optional["MentoringOrchestrator"] = None
-_lock = asyncio.Lock()
+_lock = threading.Lock()
 
 
-async def get_orchestrator() -> "MentoringOrchestrator":
+def get_orchestrator() -> "MentoringOrchestrator":
     """Get or create the singleton orchestrator instance."""
     global _orchestrator
 
     if _orchestrator is None:
-        async with _lock:
+        with _lock:
             # Double-check after acquiring lock
             if _orchestrator is None:
                 from foundry_agents.orchestrator import MentoringOrchestrator
 
                 _orchestrator = MentoringOrchestrator()
-                await _orchestrator.setup_agents()
+                _orchestrator.setup_agents()
 
     return _orchestrator
