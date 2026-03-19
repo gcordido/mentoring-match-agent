@@ -86,7 +86,7 @@ def chat(req: func.HttpRequest) -> func.HttpResponse:
     except Exception as exc:
         logger.exception("Failed to initialize orchestrator: %s", exc)
         return func.HttpResponse(
-            json.dumps({"error": f"API initialization failure: {exc}"}),
+            json.dumps({"error": "API initialization failure"}),
             status_code=500,
             mimetype="application/json",
         )
@@ -96,7 +96,7 @@ def chat(req: func.HttpRequest) -> func.HttpResponse:
     except Exception as exc:
         logger.exception("Error processing message: %s", exc)
         return func.HttpResponse(
-            json.dumps({"error": f"Processing error: {exc}"}),
+            json.dumps({"error": "An error occurred processing your message"}),
             status_code=500,
             mimetype="application/json",
         )
@@ -144,7 +144,7 @@ def reset(req: func.HttpRequest) -> func.HttpResponse:
     except Exception as exc:
         logger.exception("Error processing reset: %s", exc)
         return func.HttpResponse(
-            json.dumps({"error": f"Processing error: {exc}"}),
+            json.dumps({"error": "An error occurred processing your request"}),
             status_code=500,
             mimetype="application/json",
         )
