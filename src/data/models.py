@@ -1,43 +1,45 @@
 """Pydantic models for mentors, mentees, and matches."""
 
 from datetime import datetime
-from enum import Enum
 from typing import Optional
 from pydantic import BaseModel, Field
 import uuid
 
 
-class CommunicationPreference(str, Enum):
-    ASYNC = "async"
-    SYNC = "sync"
-    FLEXIBLE = "flexible"
+# Business function options
+BUSINESS_FUNCTIONS = [
+    "Software Engineering",
+    "Product Management",
+    "Program Management",
+    "Hardware Engineering",
+    "User Experience (UX)",
+    "Research",
+    "Human Resources",
+    "Marketing",
+    "Sales / MCAPS",
+    "CELA",
+    "Finance",
+    "Operations / Supply Chain",
+]
 
+# Mentoring area options
+MENTORING_AREAS = [
+    "Career Development",
+    "Leadership",
+    "Getting involved with ERGs at Microsoft",
+    "Navigating conversations with managers",
+    "Industry insights",
+    "Networking",
+    "Help with relocation (e.g. tips, advice, previous experiences)",
+    "Personal Growth and Well Being",
+    "Being Latino/Hispanic at Microsoft and the U.S.",
+]
 
-class MeetingFrequency(str, Enum):
-    WEEKLY = "weekly"
-    BIWEEKLY = "biweekly"
-    MONTHLY = "monthly"
+# Education levels
+EDUCATION_LEVELS = ["Bachelor's", "Master's", "PhD"]
 
-
-class LearningStyle(str, Enum):
-    HANDS_ON = "hands-on"
-    OBSERVATIONAL = "observational"
-    STRUCTURED = "structured"
-
-
-class WorkingStyle(BaseModel):
-    """Working style preferences for mentors and mentees."""
-
-    communication_preference: CommunicationPreference = CommunicationPreference.FLEXIBLE
-    meeting_frequency: MeetingFrequency = MeetingFrequency.BIWEEKLY
-    learning_style: LearningStyle = LearningStyle.HANDS_ON
-
-
-class Availability(BaseModel):
-    """Availability information."""
-
-    timezone: str = "UTC"
-    hours_per_month: Optional[int] = None
+# ERG affiliations
+ERG_AFFILIATIONS = ["SOMOS", "HOLA"]
 
 
 class MentorProfile(BaseModel):
@@ -45,36 +47,42 @@ class MentorProfile(BaseModel):
 
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     partition_key: str = "mentor"
+    alias: str = ""  # Microsoft alias (e.g. jdoe)
     name: str
     email: str
-    title: str
-    department: str
-    skills: list[str] = []
-    career_path: str = ""
-    years_experience: int = 0
-    working_style: WorkingStyle = Field(default_factory=WorkingStyle)
-    availability: Availability = Field(default_factory=Availability)
-    current_mentees: int = 0
     max_mentees: int = 3
-    bio: str = ""
+    current_mentees: int = 0
+    location: str = ""  # City, State (e.g. Redmond, WA)
+    open_to_in_person: bool = False
+    business_function: str = ""  # From BUSINESS_FUNCTIONS
+    education_level: str = ""  # From EDUCATION_LEVELS (background fit for matching)
+    team: str = ""
+    current_work_summary: str = ""  # One sentence about current work
+    hobbies: list[str] = []  # Three free-time activities
+    mentoring_areas: list[str] = []  # From MENTORING_AREAS
+    erg_affiliation: list[str] = []  # SOMOS, HOLA, or both
+    interesting_fact: str = ""
 
     model_config = {"populate_by_name": True}
 
 
 class MenteeProfile(BaseModel):
-    """Mentee profile stored in Cosmos DB."""
+    """Mentee (intern) profile stored in Cosmos DB."""
 
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     partition_key: str = "mentee"
+    alias: str = ""  # Microsoft alias
     name: str
     email: str
-    intern_program: str = ""
-    start_date: Optional[datetime] = None
-    skills: list[str] = []
-    learning_goals: list[str] = []
-    career_interests: str = ""
-    working_style: WorkingStyle = Field(default_factory=WorkingStyle)
-    availability: Availability = Field(default_factory=Availability)
+    location: str = ""  # City, State
+    open_to_in_person: bool = False
+    business_function: str = ""  # From BUSINESS_FUNCTIONS
+    education_level: str = ""  # From EDUCATION_LEVELS
+    team: str = ""
+    hobbies: list[str] = []  # Three free-time activities
+    mentoring_areas: list[str] = []  # From MENTORING_AREAS
+    erg_affiliation: list[str] = []  # SOMOS, HOLA, or both
+    interesting_fact: str = ""
     profile_completed_at: Optional[datetime] = None
     matched_mentor_id: Optional[str] = None
 
