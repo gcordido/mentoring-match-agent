@@ -23,8 +23,14 @@ def _get_user_email_from_principal(req: func.HttpRequest) -> str:
     try:
         principal = json.loads(base64.b64decode(principal_b64))
         for claim in principal.get("claims", []):
-            if claim.get("typ") in ("preferred_username", "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress"):
+            if claim.get("typ") in (
+                "preferred_username",
+                "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress",
+                "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name",
+            ):
                 return claim.get("val", "")
+        # Fallback: SWA often puts the email/username in userDetails
+        return principal.get("userDetails", "")
     except Exception:
         pass
     return ""
