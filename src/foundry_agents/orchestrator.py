@@ -13,7 +13,7 @@ import os
 import time
 from typing import Optional
 
-from azure.identity import DefaultAzureCredential
+from azure.identity import ClientSecretCredential, DefaultAzureCredential
 from azure.ai.agents import AgentsClient
 from azure.ai.agents.models import (
     AgentThread,
@@ -113,7 +113,15 @@ class MentoringOrchestrator:
                     "Azure AI Foundry project connection string is required. "
                     "Set AZURE_AI_PROJECT_CONNECTION_STRING environment variable."
                 )
-            credential = DefaultAzureCredential()
+            # Prefer explicit ClientSecretCredential when env vars are set
+            # (SWA managed functions doesn't support managed identity)
+            tenant_id = os.getenv("AZURE_TENANT_ID")
+            client_id = os.getenv("AZURE_CLIENT_ID")
+            client_secret = os.getenv("AZURE_CLIENT_SECRET")
+            if tenant_id and client_id and client_secret:
+                credential = ClientSecretCredential(tenant_id, client_id, client_secret)
+            else:
+                credential = DefaultAzureCredential()
             endpoint = _parse_connection_string(self.connection_string)
             self._client = AgentsClient(
                 endpoint=endpoint,
