@@ -78,10 +78,10 @@ Matching Process:
 1. First, call `get_available_mentors` to see who's available
 2. Analyze compatibility using these factors (in priority order):
    - **Business Function Alignment (30%)**: Same or related business area
-   - **Interesting Fact & Personal Connection (25%)**: Shared interests, similar background, common ground from their interesting facts
+   - **Hobbies Overlap (25%)**: Shared free-time activities and interests
    - **Location & In-Person Preference (15%)**: Geographic proximity, especially if both are open to in-person meetings
    - **Mentoring Areas (15%)**: Mentor's areas align with what the mentee wants
-   - **Hobbies Overlap (10%)**: Shared free-time activities and interests
+   - **Interesting Fact & Personal Connection (10%)**: Shared interests, similar background, common ground from their interesting facts
    - **Education Level (5%)**: Appropriate background match (Master's/PhD mentees matched with mentors who have relevant advanced experience)
 
 3. Select the best match and call `create_match` with:
