@@ -156,50 +156,6 @@ def reset(req: func.HttpRequest) -> func.HttpResponse:
     )
 
 
-@app.route(route="debug-auth", methods=["GET"])
-def debug_auth(req: func.HttpRequest) -> func.HttpResponse:
-    """GET /api/debug-auth — temporary endpoint to inspect SWA auth headers."""
-    principal_b64 = req.headers.get("X-MS-CLIENT-PRINCIPAL", "")
-    principal_id = req.headers.get("X-MS-CLIENT-PRINCIPAL-ID", "")
-    principal_name = req.headers.get("X-MS-CLIENT-PRINCIPAL-NAME", "")
-    principal_idp = req.headers.get("X-MS-CLIENT-PRINCIPAL-IDP", "")
-
-    decoded = None
-    if principal_b64:
-        try:
-            decoded = json.loads(base64.b64decode(principal_b64))
-        except Exception as e:
-            decoded = {"decode_error": str(e)}
-
-    email = _get_user_email_from_principal(req)
-
-    # Check which credential env vars are available
-    import os
-    env_check = {
-        "AZURE_TENANT_ID": bool(os.getenv("AZURE_TENANT_ID")),
-        "APP_TENANT_ID": bool(os.getenv("APP_TENANT_ID")),
-        "AZURE_CLIENT_ID": bool(os.getenv("AZURE_CLIENT_ID")),
-        "AZURE_CLIENT_SECRET": bool(os.getenv("AZURE_CLIENT_SECRET")),
-        "AZURE_AI_PROJECT_CONNECTION_STRING": bool(os.getenv("AZURE_AI_PROJECT_CONNECTION_STRING")),
-        "COSMOS_ENDPOINT": bool(os.getenv("COSMOS_ENDPOINT")),
-        "COSMOS_KEY": bool(os.getenv("COSMOS_KEY")),
-    }
-
-    return func.HttpResponse(
-        json.dumps({
-            "principal_id": principal_id,
-            "principal_name": principal_name,
-            "principal_idp": principal_idp,
-            "extracted_email": email,
-            "domain_check_pass": bool(email and email.lower().endswith(f"@{ALLOWED_DOMAIN}")),
-            "decoded_principal": decoded,
-            "env_vars_set": env_check,
-        }, indent=2),
-        status_code=200,
-        mimetype="application/json",
-    )
-
-
 @app.route(route="health", methods=["GET"])
 def health(req: func.HttpRequest) -> func.HttpResponse:
     """GET /api/health — simple liveness check."""
