@@ -47,3 +47,14 @@ htmlcov/
 # Misc
 .DS_Store
 *.log
+
+# Node.js
+node_modules/
+frontend/dist/
+
+# Azure Functions
+src/api/local.settings.json
+
+# Copilot session state (local only)
+.copilot/
+deploy/

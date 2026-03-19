@@ -2,5 +2,7 @@
   "cognitiveServicesAccounts": "oai-",
   "documentDBDatabaseAccounts": "cosmos-",
   "resourcesResourceGroups": "rg-",
-  "webSitesBots": "bot-"
+  "webSitesBots": "bot-",
+  "webSitesAppService": "app-",
+  "staticSites": "swa-"
 }

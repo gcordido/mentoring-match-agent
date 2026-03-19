@@ -1,18 +1,8 @@
-"""Tests for the matching algorithm."""
+"""Tests for the data models and matching logic."""
 
 import pytest
-from unittest.mock import MagicMock, AsyncMock, patch
 
-from src.data.models import (
-    MenteeProfile,
-    MentorProfile,
-    WorkingStyle,
-    Availability,
-    CommunicationPreference,
-    MeetingFrequency,
-    LearningStyle,
-)
-from src.agents.matching import MatchingAgent
+from src.data.models import MenteeProfile, MentorProfile, Match
 
 
 @pytest.fixture
@@ -21,16 +11,17 @@ def sample_mentee():
     return MenteeProfile(
         id="test-mentee-001",
         name="Test Mentee",
-        email="test.mentee@company.com",
-        skills=["Python", "Azure", "Machine Learning"],
-        learning_goals=["Learn cloud architecture", "Improve coding skills"],
-        career_interests="Backend engineering with focus on ML infrastructure",
-        working_style=WorkingStyle(
-            communication_preference=CommunicationPreference.FLEXIBLE,
-            meeting_frequency=MeetingFrequency.BIWEEKLY,
-            learning_style=LearningStyle.HANDS_ON,
-        ),
-        availability=Availability(timezone="America/Los_Angeles"),
+        email="test.mentee@microsoft.com",
+        alias="tmentee",
+        location="Redmond, WA",
+        open_to_in_person=True,
+        business_function="Software Engineering",
+        education_level="Bachelor's",
+        team="Azure Core",
+        hobbies=["Hiking", "Cooking", "Reading"],
+        mentoring_areas=["Career Development", "Networking"],
+        erg_affiliation=["HOLA"],
+        interesting_fact="Completed a marathon last year",
     )
 
 
@@ -40,100 +31,97 @@ def sample_mentors():
     return [
         MentorProfile(
             id="mentor-001",
-            name="Sarah Chen",
-            email="sarah.chen@company.com",
-            title="Senior Software Engineer",
-            department="Cloud Platform",
-            skills=["Python", "Azure", "Kubernetes", "Go"],
-            career_path="Backend Engineering",
-            years_experience=8,
-            working_style=WorkingStyle(
-                communication_preference=CommunicationPreference.FLEXIBLE,
-                meeting_frequency=MeetingFrequency.BIWEEKLY,
-                learning_style=LearningStyle.HANDS_ON,
-            ),
-            availability=Availability(
-                timezone="America/Los_Angeles", hours_per_month=8
-            ),
+            name="Maria Garcia",
+            email="mgarcia@microsoft.com",
+            alias="mgarcia",
+            location="Redmond, WA",
+            open_to_in_person=True,
+            business_function="Software Engineering",
+            education_level="Master's",
+            team="Azure Core",
+            current_work_summary="Building distributed caching services.",
+            hobbies=["Salsa dancing", "Hiking", "Board games"],
+            mentoring_areas=["Career Development", "Networking"],
+            erg_affiliation=["HOLA", "SOMOS"],
+            interesting_fact="Hiked every major trail in Washington state.",
             current_mentees=1,
             max_mentees=3,
-            bio="Backend engineer passionate about mentoring.",
         ),
         MentorProfile(
             id="mentor-002",
-            name="Marcus Johnson",
-            email="marcus.johnson@company.com",
-            title="Principal PM",
-            department="AI Products",
-            skills=["Product Strategy", "AI/ML", "User Research"],
-            career_path="Product Management",
-            years_experience=12,
-            working_style=WorkingStyle(
-                communication_preference=CommunicationPreference.ASYNC,
-                meeting_frequency=MeetingFrequency.WEEKLY,
-                learning_style=LearningStyle.STRUCTURED,
-            ),
-            availability=Availability(timezone="America/New_York", hours_per_month=6),
+            name="Carlos Rodriguez",
+            email="crodriguez@microsoft.com",
+            alias="crodriguez",
+            location="New York, NY",
+            open_to_in_person=False,
+            business_function="Product Management",
+            education_level="Master's",
+            team="AI Products",
+            current_work_summary="Leading AI product strategy.",
+            hobbies=["Photography", "Soccer", "Cooking"],
+            mentoring_areas=["Leadership", "Industry insights"],
+            erg_affiliation=["SOMOS"],
+            interesting_fact="Published a photography book.",
             current_mentees=2,
             max_mentees=3,
-            bio="PM focused on AI products.",
         ),
     ]
 
 
-class TestMatchingAgent:
-    """Tests for the MatchingAgent class."""
+class TestMentorProfile:
+    """Tests for the MentorProfile model."""
 
-    @pytest.mark.asyncio
-    @patch("src.agents.matching.AzureOpenAI")
-    async def test_find_match_no_mentors(self, mock_openai_class, sample_mentee):
-        """Test matching when no mentors are available."""
-        mock_client = MagicMock()
-        mock_openai_class.return_value = mock_client
-        
-        agent = MatchingAgent(openai_client=mock_client)
+    def test_mentor_creation(self, sample_mentors):
+        """Test creating a MentorProfile with interest-based fields."""
+        mentor = sample_mentors[0]
+        assert mentor.name == "Maria Garcia"
+        assert mentor.location == "Redmond, WA"
+        assert mentor.business_function == "Software Engineering"
+        assert mentor.education_level == "Master's"
+        assert "Hiking" in mentor.hobbies
+        assert "Career Development" in mentor.mentoring_areas
+        assert "HOLA" in mentor.erg_affiliation
+        assert mentor.max_mentees == 3
 
-        result = await agent.find_match(sample_mentee, [])
+    def test_mentor_defaults(self):
+        """Test MentorProfile default values."""
+        mentor = MentorProfile(name="Min Mentor", email="min@microsoft.com")
+        assert mentor.partition_key == "mentor"
+        assert mentor.max_mentees == 3
+        assert mentor.current_mentees == 0
+        assert mentor.open_to_in_person is False
+        assert mentor.hobbies == []
+        assert mentor.mentoring_areas == []
+        assert mentor.erg_affiliation == []
+        assert mentor.id  # auto-generated UUID
 
-        assert result["match"] is None
-        assert "no mentors" in result["explanation"].lower()
 
-    @pytest.mark.asyncio
-    @patch("src.agents.matching.AzureOpenAI")
-    async def test_find_match_with_mentors(
-        self, mock_openai_class, sample_mentee, sample_mentors
-    ):
-        """Test matching with available mentors."""
-        # Mock the OpenAI response
-        mock_response = MagicMock()
-        mock_response.choices = [
-            MagicMock(
-                message=MagicMock(
-                    content='''```json
-{
-  "best_match": {
-    "mentor_id": "mentor-001",
-    "confidence_score": 0.85,
-    "explanation": "Sarah is a great match due to Python and Azure skills alignment."
-  },
-  "analysis": []
-}
-```'''
-                )
-            )
-        ]
+class TestMenteeProfile:
+    """Tests for the MenteeProfile model."""
 
-        mock_client = MagicMock()
-        mock_client.chat.completions.create.return_value = mock_response
-        mock_openai_class.return_value = mock_client
+    def test_mentee_creation(self, sample_mentee):
+        """Test creating a MenteeProfile with interest-based fields."""
+        assert sample_mentee.name == "Test Mentee"
+        assert sample_mentee.location == "Redmond, WA"
+        assert sample_mentee.business_function == "Software Engineering"
+        assert sample_mentee.education_level == "Bachelor's"
+        assert "Hiking" in sample_mentee.hobbies
+        assert "Career Development" in sample_mentee.mentoring_areas
+        assert "HOLA" in sample_mentee.erg_affiliation
 
-        agent = MatchingAgent(openai_client=mock_client)
-        result = await agent.find_match(sample_mentee, sample_mentors)
+    def test_mentee_defaults(self):
+        """Test MenteeProfile default values."""
+        mentee = MenteeProfile(name="Min Mentee", email="min@microsoft.com")
+        assert mentee.partition_key == "mentee"
+        assert mentee.open_to_in_person is False
+        assert mentee.matched_mentor_id is None
+        assert mentee.profile_completed_at is None
+        assert mentee.hobbies == []
+        assert mentee.id  # auto-generated UUID
 
-        assert result["match"] is not None
-        assert result["match"].mentor_id == "mentor-001"
-        assert result["match"].confidence_score == 0.85
-        assert "Sarah" in result["explanation"]
+    def test_mentee_has_no_current_work_summary(self):
+        """Mentee model should not have current_work_summary field."""
+        assert "current_work_summary" not in MenteeProfile.model_fields
 
 
 class TestMatchModel:

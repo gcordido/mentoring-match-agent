@@ -2,7 +2,68 @@ name: mentoring-match-agent
 metadata:
   template: mentoring-match-agent@0.1.0
 services:
-  bot:
-    project: ./src/bot
-    language: python
-    host: appservice
+  web:
+    project: .
+    language: js
+    host: staticwebapp
+    dist: deploy
+    hooks:
+      prepackage:
+        shell: sh
+        run: |
+          # Build frontend
+          cd frontend && npm install && npm run build && cd ..
+
+          # Prepare combined deployment directory
+          rm -rf deploy
+          mkdir -p deploy/api
+
+          # Frontend build output
+          cp -r frontend/dist/* deploy/
+
+          # SWA config (must be in app root)
+          cp frontend/staticwebapp.config.json deploy/
+
+          # API code
+          cp src/api/function_app.py deploy/api/
+          cp src/api/orchestrator_factory.py deploy/api/
+          cp src/api/host.json deploy/api/
+          cp src/api/requirements.txt deploy/api/
+
+          # API dependencies (internal packages)
+          cp -r src/foundry_agents deploy/api/foundry_agents
+          cp -r src/data deploy/api/data
+
+          # Pre-install Python packages for Linux (SWA runs on Linux x86_64)
+          python3 -m pip install -r src/api/requirements.txt \
+            --target deploy/api/.python_packages/lib/site-packages \
+            --platform manylinux2014_x86_64 \
+            --implementation cp \
+            --python-version 3.11 \
+            --only-binary=:all: \
+            --quiet
+      postdeploy:
+        shell: sh
+        run: |
+          # azd invokes swa deploy without managed API flags, so redeploy with explicit Python API settings.
+          az staticwebapp secrets list \
+            --name "$STATIC_WEB_APP_NAME" \
+            --resource-group "$RESOURCE_GROUP_NAME" \
+            --query properties.apiKey -o tsv > /tmp/mm-swa-token.txt
+          read -r SWA_DEPLOY_TOKEN < /tmp/mm-swa-token.txt
+
+          npx -y @azure/static-web-apps-cli@latest deploy \
+            --tenant-id "$AZURE_TENANT_ID" \
+            --subscription-id "$AZURE_SUBSCRIPTION_ID" \
+            --resource-group "$RESOURCE_GROUP_NAME" \
+            --app-name "$STATIC_WEB_APP_NAME" \
+            --env default \
+            --no-use-keychain \
+            --deployment-token "$SWA_DEPLOY_TOKEN" \
+            --app-location . \
+            --output-location deploy \
+            --api-location deploy/api \
+            --api-language python \
+            --api-version 3.11
+
+          rm -f /tmp/mm-swa-token.txt
