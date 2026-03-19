@@ -1,8 +1,8 @@
 """
 Mentoring Orchestrator using Azure AI Foundry Agent Service.
 
-This module sets up the multi-agent system using the connected agents pattern.
-The orchestrator delegates to specialized agents for intake, profile building, and matching.
+Looks up pre-provisioned agents and delegates to them at runtime.
+Agent creation is handled separately by ``scripts/provision_agents.py``.
 
 Uses the stable ``azure-ai-agents`` SDK (AgentsClient).
 """
@@ -17,19 +17,10 @@ from azure.identity import ClientSecretCredential, DefaultAzureCredential
 from azure.ai.agents import AgentsClient
 from azure.ai.agents.models import (
     AgentThread,
-    ConnectedAgentDetails,
-    ConnectedAgentToolDefinition,
-    FunctionToolDefinition,
     ToolOutput,
 )
 
-from .prompts import (
-    ORCHESTRATOR_PROMPT,
-    INTAKE_AGENT_PROMPT,
-    PROFILE_BUILDER_PROMPT,
-    MATCHING_AGENT_PROMPT,
-)
-from .tools import MentorTools, TOOL_DEFINITIONS
+from .tools import MentorTools
 
 
 def _parse_connection_string(conn_str: str) -> str:
@@ -131,23 +122,10 @@ class MentoringOrchestrator:
         return self._client
 
     # ------------------------------------------------------------------
-    # Helper to convert dict-based tool definitions to model objects
-    # ------------------------------------------------------------------
-    @staticmethod
-    def _to_function_tool_definitions(
-        tool_dicts: list[dict],
-    ) -> list[FunctionToolDefinition]:
-        """Convert TOOL_DEFINITIONS dicts to FunctionToolDefinition objects."""
-        return [
-            FunctionToolDefinition(function=t["function"])
-            for t in tool_dicts
-        ]
-
-    # ------------------------------------------------------------------
     # Agent lifecycle
     # ------------------------------------------------------------------
 
-    # Agent names used for lookup / creation
+    # Agent names used for lookup
     _AGENT_NAMES = {
         "intake": "intake_agent",
         "profile_builder": "profile_builder",
@@ -165,97 +143,33 @@ class MentoringOrchestrator:
 
     def setup_agents(self):
         """
-        Ensure all agents exist in the Foundry Agent Service.
+        Look up pre-provisioned agents in the Foundry Agent Service.
 
-        Looks up existing agents by name first. Only creates agents that
-        don't already exist — avoids duplicates on every cold start.
+        Agents must be created ahead of time using:
+            python scripts/provision_agents.py
+
+        Raises RuntimeError if any required agent is missing.
         """
         existing = self._find_existing_agents()
 
-        # 1. Intake Agent (no tools)
-        if self._AGENT_NAMES["intake"] in existing:
-            self.intake_agent = existing[self._AGENT_NAMES["intake"]]
-            print(f"Found existing Intake Agent: {self.intake_agent.id}")
-        else:
-            self.intake_agent = self.client.create_agent(
-                model=self.model_deployment,
-                name=self._AGENT_NAMES["intake"],
-                instructions=INTAKE_AGENT_PROMPT,
-            )
-            print(f"Created Intake Agent: {self.intake_agent.id}")
+        self.intake_agent = existing.get(self._AGENT_NAMES["intake"])
+        self.profile_builder_agent = existing.get(self._AGENT_NAMES["profile_builder"])
+        self.matching_agent = existing.get(self._AGENT_NAMES["matching"])
+        self.orchestrator_agent = existing.get(self._AGENT_NAMES["orchestrator"])
 
-        # 2. Profile Builder Agent (with save tool)
-        if self._AGENT_NAMES["profile_builder"] in existing:
-            self.profile_builder_agent = existing[self._AGENT_NAMES["profile_builder"]]
-            print(f"Found existing Profile Builder Agent: {self.profile_builder_agent.id}")
-        else:
-            profile_tool_dicts = [
-                t for t in TOOL_DEFINITIONS
-                if t["function"]["name"] == "save_mentee_profile"
-            ]
-            self.profile_builder_agent = self.client.create_agent(
-                model=self.model_deployment,
-                name=self._AGENT_NAMES["profile_builder"],
-                instructions=PROFILE_BUILDER_PROMPT,
-                tools=self._to_function_tool_definitions(profile_tool_dicts),
-            )
-            print(f"Created Profile Builder Agent: {self.profile_builder_agent.id}")
+        # Verify all agents are present
+        missing = []
+        for key, name in self._AGENT_NAMES.items():
+            if name not in existing:
+                missing.append(name)
 
-        # 3. Matching Agent (with mentor tools)
-        if self._AGENT_NAMES["matching"] in existing:
-            self.matching_agent = existing[self._AGENT_NAMES["matching"]]
-            print(f"Found existing Matching Agent: {self.matching_agent.id}")
-        else:
-            matching_tool_dicts = [
-                t for t in TOOL_DEFINITIONS
-                if t["function"]["name"] in {
-                    "get_available_mentors", "create_match", "get_mentor_details"
-                }
-            ]
-            self.matching_agent = self.client.create_agent(
-                model=self.model_deployment,
-                name=self._AGENT_NAMES["matching"],
-                instructions=MATCHING_AGENT_PROMPT,
-                tools=self._to_function_tool_definitions(matching_tool_dicts),
+        if missing:
+            raise RuntimeError(
+                f"Missing pre-provisioned agents: {', '.join(missing)}. "
+                f"Run 'python scripts/provision_agents.py' to create them."
             )
-            print(f"Created Matching Agent: {self.matching_agent.id}")
 
-        # 4. Orchestrator with connected agents
-        if self._AGENT_NAMES["orchestrator"] in existing:
-            self.orchestrator_agent = existing[self._AGENT_NAMES["orchestrator"]]
-            print(f"Found existing Orchestrator Agent: {self.orchestrator_agent.id}")
-        else:
-            connected_agent_tools = [
-                ConnectedAgentToolDefinition(
-                    connected_agent=ConnectedAgentDetails(
-                        id=self.intake_agent.id,
-                        name=self._AGENT_NAMES["intake"],
-                        description="Welcomes new mentees and collects consent for the mentoring program.",
-                    ),
-                ),
-                ConnectedAgentToolDefinition(
-                    connected_agent=ConnectedAgentDetails(
-                        id=self.profile_builder_agent.id,
-                        name=self._AGENT_NAMES["profile_builder"],
-                        description="Gathers mentee information through conversation and saves their profile.",
-                    ),
-                ),
-                ConnectedAgentToolDefinition(
-                    connected_agent=ConnectedAgentDetails(
-                        id=self.matching_agent.id,
-                        name=self._AGENT_NAMES["matching"],
-                        description="Analyzes mentee profile and finds the best mentor match from available mentors.",
-                    ),
-                ),
-            ]
-
-            self.orchestrator_agent = self.client.create_agent(
-                model=self.model_deployment,
-                name=self._AGENT_NAMES["orchestrator"],
-                instructions=ORCHESTRATOR_PROMPT,
-                tools=connected_agent_tools,
-            )
-            print(f"Created Orchestrator Agent: {self.orchestrator_agent.id}")
+        print(f"Loaded {len(existing)} agents from AI Foundry")
 
     # ------------------------------------------------------------------
     # Thread management
@@ -373,22 +287,3 @@ class MentoringOrchestrator:
             )
 
         return tool_outputs
-
-    # ------------------------------------------------------------------
-    # Cleanup
-    # ------------------------------------------------------------------
-    def cleanup(self):
-        """Delete all created agents (for cleanup/testing)."""
-        if self._client:
-            for agent in [
-                self.orchestrator_agent,
-                self.matching_agent,
-                self.profile_builder_agent,
-                self.intake_agent,
-            ]:
-                if agent:
-                    try:
-                        self._client.delete_agent(agent.id)
-                        print(f"Deleted agent: {agent.id}")
-                    except Exception as e:
-                        print(f"Error deleting agent {agent.id}: {e}")
