@@ -3,7 +3,7 @@
 > **Last Updated:** 2026-03-19T17:45:00Z
 > **Project Location:** `/Users/gcordido/Local Documents/Projects/2026/mentoring-match-agent`
 > **GitHub Repo:** https://github.com/gcordido/mentoring-match-agent (private)
-> **Issues:** 16 open issues created from pending tasks
+> **Issues:** 21 open issues created from pending tasks
 
 ---
 
@@ -159,6 +159,15 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 | Create user guide | Low | Testing complete | [#15](https://github.com/gcordido/mentoring-match-agent/issues/15) | For mentees |
 | Remove legacy agent code | Low | Foundry working | [#16](https://github.com/gcordido/mentoring-match-agent/issues/16) | Clean up src/agents/ |
 
+### Phase 8: Security & Robustness
+| Task | Priority | Blocked By | Issue | Notes |
+|------|----------|------------|-------|-------|
+| Enable Azure AI Content Safety filters | Critical | - | [#21](https://github.com/gcordido/mentoring-match-agent/issues/21) | Agents created without content filtering policies; users could elicit harmful content |
+| Add timeout to agent run polling | High | - | [#22](https://github.com/gcordido/mentoring-match-agent/issues/22) | `process_message()` can hang indefinitely if a run gets stuck; blocks Azure Function |
+| Add prompt injection defenses | High | - | [#23](https://github.com/gcordido/mentoring-match-agent/issues/23) | Prompts don't resist override attempts ("ignore instructions", "reveal system prompt") |
+| Fix mentee ID context passing | High | - | [#24](https://github.com/gcordido/mentoring-match-agent/issues/24) | Matching agent parses mentee_id from thread history instead of receiving it explicitly |
+| Remove anonymous user fallback | Medium | - | [#25](https://github.com/gcordido/mentoring-match-agent/issues/25) | Falls back to user_id="anonymous" when auth header missing; users could share threads |
+
 ---
 
 ## Files Created
@@ -253,6 +262,11 @@ mentoring-match-agent/
 8. **SWA Managed Identity RBAC:** System-assigned identity enabled (principal `1e2d38d0-6c57-46b9-94b7-a5948b6618e2`) but no RBAC roles assigned yet. Needs roles on AI Foundry project, Cosmos DB, and OpenAI resource.
 9. **azd deploy Gap:** azd deploy doesn't auto-push AZURE_AI_PROJECT_CONNECTION_STRING to SWA app settings — was set manually via az staticwebapp appsettings set
 10. **⚠️ PRE-SHIP: Remove `/api/debug-auth` endpoint** from `src/api/function_app.py` before production. It exposes auth claims, env var presence, and principal details to any authenticated user. Useful during development only.
+11. **No Content Safety Filters:** Agents are created without Azure AI Content Safety policies. Must configure before production. ([#21](https://github.com/gcordido/mentoring-match-agent/issues/21))
+12. **No Run Timeout:** `process_message()` polling loop has no timeout — can hang indefinitely. ([#22](https://github.com/gcordido/mentoring-match-agent/issues/22))
+13. **Prompt Injection Vulnerability:** Agent prompts lack injection resistance instructions. ([#23](https://github.com/gcordido/mentoring-match-agent/issues/23))
+14. **Mentee ID Hallucination:** Matching agent relies on parsing mentee_id from thread history rather than explicit context. ([#24](https://github.com/gcordido/mentoring-match-agent/issues/24))
+15. **Anonymous Thread Sharing:** API falls back to user_id="anonymous" if X-MS-CLIENT-PRINCIPAL-ID header is missing. ([#25](https://github.com/gcordido/mentoring-match-agent/issues/25))
 
 ---
 
