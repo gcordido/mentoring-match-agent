@@ -173,6 +173,18 @@ def debug_auth(req: func.HttpRequest) -> func.HttpResponse:
 
     email = _get_user_email_from_principal(req)
 
+    # Check which credential env vars are available
+    import os
+    env_check = {
+        "AZURE_TENANT_ID": bool(os.getenv("AZURE_TENANT_ID")),
+        "APP_TENANT_ID": bool(os.getenv("APP_TENANT_ID")),
+        "AZURE_CLIENT_ID": bool(os.getenv("AZURE_CLIENT_ID")),
+        "AZURE_CLIENT_SECRET": bool(os.getenv("AZURE_CLIENT_SECRET")),
+        "AZURE_AI_PROJECT_CONNECTION_STRING": bool(os.getenv("AZURE_AI_PROJECT_CONNECTION_STRING")),
+        "COSMOS_ENDPOINT": bool(os.getenv("COSMOS_ENDPOINT")),
+        "COSMOS_KEY": bool(os.getenv("COSMOS_KEY")),
+    }
+
     return func.HttpResponse(
         json.dumps({
             "principal_id": principal_id,
@@ -181,6 +193,7 @@ def debug_auth(req: func.HttpRequest) -> func.HttpResponse:
             "extracted_email": email,
             "domain_check_pass": bool(email and email.lower().endswith(f"@{ALLOWED_DOMAIN}")),
             "decoded_principal": decoded,
+            "env_vars_set": env_check,
         }, indent=2),
         status_code=200,
         mimetype="application/json",

@@ -115,7 +115,8 @@ class MentoringOrchestrator:
                 )
             # Prefer explicit ClientSecretCredential when env vars are set
             # (SWA managed functions doesn't support managed identity)
-            tenant_id = os.getenv("AZURE_TENANT_ID")
+            # Note: AZURE_TENANT_ID is reserved by SWA, so we use APP_TENANT_ID
+            tenant_id = os.getenv("AZURE_TENANT_ID") or os.getenv("APP_TENANT_ID")
             client_id = os.getenv("AZURE_CLIENT_ID")
             client_secret = os.getenv("AZURE_CLIENT_SECRET")
             if tenant_id and client_id and client_secret:
