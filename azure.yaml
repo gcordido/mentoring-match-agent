@@ -34,8 +34,14 @@ services:
           cp -r src/foundry_agents deploy/api/foundry_agents
           cp -r src/data deploy/api/data
 
-          # Pre-install Python packages (SWA managed functions may not install them reliably)
-          python3 -m pip install -r src/api/requirements.txt --target deploy/api/.python_packages/lib/site-packages --quiet
+          # Pre-install Python packages for Linux (SWA runs on Linux x86_64)
+          python3 -m pip install -r src/api/requirements.txt \
+            --target deploy/api/.python_packages/lib/site-packages \
+            --platform manylinux2014_x86_64 \
+            --implementation cp \
+            --python-version 3.11 \
+            --only-binary=:all: \
+            --quiet
       postdeploy:
         shell: sh
         run: |
