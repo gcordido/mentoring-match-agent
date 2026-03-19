@@ -86,12 +86,20 @@ def chat(req: func.HttpRequest) -> func.HttpResponse:
     except Exception as exc:
         logger.exception("Failed to initialize orchestrator: %s", exc)
         return func.HttpResponse(
-            json.dumps({"error": "API initialization failure"}),
+            json.dumps({"error": f"API initialization failure: {exc}"}),
             status_code=500,
             mimetype="application/json",
         )
 
-    response = orchestrator.process_message(user_id, user_name, user_email, message)
+    try:
+        response = orchestrator.process_message(user_id, user_name, user_email, message)
+    except Exception as exc:
+        logger.exception("Error processing message: %s", exc)
+        return func.HttpResponse(
+            json.dumps({"error": f"Processing error: {exc}"}),
+            status_code=500,
+            mimetype="application/json",
+        )
 
     return func.HttpResponse(
         json.dumps({"reply": response}),
@@ -130,11 +138,50 @@ def reset(req: func.HttpRequest) -> func.HttpResponse:
             mimetype="application/json",
         )
 
-    orchestrator.reset_thread(user_id)
-    response = orchestrator.process_message(user_id, user_name, user_email, "")
+    try:
+        orchestrator.reset_thread(user_id)
+        response = orchestrator.process_message(user_id, user_name, user_email, "")
+    except Exception as exc:
+        logger.exception("Error processing reset: %s", exc)
+        return func.HttpResponse(
+            json.dumps({"error": f"Processing error: {exc}"}),
+            status_code=500,
+            mimetype="application/json",
+        )
 
     return func.HttpResponse(
         json.dumps({"reply": response}),
+        status_code=200,
+        mimetype="application/json",
+    )
+
+
+@app.route(route="debug-auth", methods=["GET"])
+def debug_auth(req: func.HttpRequest) -> func.HttpResponse:
+    """GET /api/debug-auth — temporary endpoint to inspect SWA auth headers."""
+    principal_b64 = req.headers.get("X-MS-CLIENT-PRINCIPAL", "")
+    principal_id = req.headers.get("X-MS-CLIENT-PRINCIPAL-ID", "")
+    principal_name = req.headers.get("X-MS-CLIENT-PRINCIPAL-NAME", "")
+    principal_idp = req.headers.get("X-MS-CLIENT-PRINCIPAL-IDP", "")
+
+    decoded = None
+    if principal_b64:
+        try:
+            decoded = json.loads(base64.b64decode(principal_b64))
+        except Exception as e:
+            decoded = {"decode_error": str(e)}
+
+    email = _get_user_email_from_principal(req)
+
+    return func.HttpResponse(
+        json.dumps({
+            "principal_id": principal_id,
+            "principal_name": principal_name,
+            "principal_idp": principal_idp,
+            "extracted_email": email,
+            "domain_check_pass": bool(email and email.lower().endswith(f"@{ALLOWED_DOMAIN}")),
+            "decoded_principal": decoded,
+        }, indent=2),
         status_code=200,
         mimetype="application/json",
     )

@@ -33,6 +33,9 @@ services:
           # API dependencies (internal packages)
           cp -r src/foundry_agents deploy/api/foundry_agents
           cp -r src/data deploy/api/data
+
+          # Pre-install Python packages (SWA managed functions may not install them reliably)
+          python3 -m pip install -r src/api/requirements.txt --target deploy/api/.python_packages/lib/site-packages --quiet
       postdeploy:
         shell: sh
         run: |
