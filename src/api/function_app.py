@@ -13,6 +13,7 @@ app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
 logger = logging.getLogger(__name__)
 
 ALLOWED_DOMAIN = "microsoft.com"
+MAX_MESSAGE_LENGTH = 2000
 
 
 def _get_user_email_from_principal(req: func.HttpRequest) -> str:
@@ -48,6 +49,18 @@ def _check_domain(req: func.HttpRequest) -> func.HttpResponse | None:
     return None
 
 
+def _require_auth(req: func.HttpRequest) -> tuple[str | None, func.HttpResponse | None]:
+    """Extract user_id from auth header or return 401."""
+    user_id = req.headers.get("X-MS-CLIENT-PRINCIPAL-ID")
+    if not user_id:
+        return None, func.HttpResponse(
+            json.dumps({"error": "Authentication required"}),
+            status_code=401,
+            mimetype="application/json",
+        )
+    return user_id, None
+
+
 def _load_orchestrator():
     from orchestrator_factory import get_orchestrator
 
@@ -76,10 +89,20 @@ def chat(req: func.HttpRequest) -> func.HttpResponse:
             mimetype="application/json",
         )
 
-    user_id = req.headers.get("X-MS-CLIENT-PRINCIPAL-ID", "anonymous")
+    user_id, auth_error = _require_auth(req)
+    if auth_error:
+        return auth_error
+
     user_name = body.get("userName", "User")
     user_email = body.get("userEmail", "")
     message = body.get("message", "")
+
+    if len(message) > MAX_MESSAGE_LENGTH:
+        return func.HttpResponse(
+            json.dumps({"error": f"Message exceeds maximum length of {MAX_MESSAGE_LENGTH} characters"}),
+            status_code=400,
+            mimetype="application/json",
+        )
 
     try:
         orchestrator = _load_orchestrator()
@@ -118,7 +141,9 @@ def reset(req: func.HttpRequest) -> func.HttpResponse:
     if denied:
         return denied
 
-    user_id = req.headers.get("X-MS-CLIENT-PRINCIPAL-ID", "anonymous")
+    user_id, auth_error = _require_auth(req)
+    if auth_error:
+        return auth_error
 
     try:
         body = req.get_json()

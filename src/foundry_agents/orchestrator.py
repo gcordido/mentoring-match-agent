@@ -92,6 +92,8 @@ class MentoringOrchestrator:
 
         # Thread management
         self.threads: dict[str, AgentThread] = {}
+        # Per-user mentee_id tracking (populated after profile save)
+        self._mentee_ids: dict[str, str] = {}
 
         self._client: Optional[AgentsClient] = None
 
@@ -185,6 +187,7 @@ class MentoringOrchestrator:
         """Reset a user's conversation thread."""
         if user_id in self.threads:
             del self.threads[user_id]
+        self._mentee_ids.pop(user_id, None)
 
     # ------------------------------------------------------------------
     # Message processing
@@ -218,6 +221,8 @@ class MentoringOrchestrator:
         if not message:
             context_prefix = f"[Context: user_name={user_name}, user_email={user_email}]\n"
             message = "Hello, I'd like to join the mentoring program."
+        elif self._mentee_ids.get(user_id):
+            context_prefix = f"[Context: mentee_id={self._mentee_ids[user_id]}]\n"
 
         # Add user message to thread
         self.client.messages.create(
@@ -233,9 +238,21 @@ class MentoringOrchestrator:
         )
 
         # Poll for completion, handling tool calls along the way
+        timeout_seconds = 90
+        start_time = time.monotonic()
         while run.status in ("queued", "in_progress", "requires_action"):
+            if time.monotonic() - start_time > timeout_seconds:
+                try:
+                    self.client.runs.cancel(thread_id=thread.id, run_id=run.id)
+                except Exception:
+                    pass
+                return (
+                    "I'm sorry, the request took too long to process. "
+                    "Please try again or type 'restart' to start over."
+                )
+
             if run.status == "requires_action":
-                tool_outputs = self._handle_tool_calls(run)
+                tool_outputs = self._handle_tool_calls(run, user_id)
                 run = self.client.runs.submit_tool_outputs(
                     thread_id=thread.id,
                     run_id=run.id,
@@ -261,7 +278,7 @@ class MentoringOrchestrator:
     # ------------------------------------------------------------------
     # Tool-call handling
     # ------------------------------------------------------------------
-    def _handle_tool_calls(self, run) -> list[ToolOutput]:
+    def _handle_tool_calls(self, run, user_id: str) -> list[ToolOutput]:
         """Handle tool calls from the agent."""
         tool_outputs: list[ToolOutput] = []
 
@@ -275,6 +292,13 @@ class MentoringOrchestrator:
                 result = _run_async(self.tools.get_available_mentors())
             elif function_name == "save_mentee_profile":
                 result = _run_async(self.tools.save_mentee_profile(**args))
+                # Inject mentee_id into result context for downstream agents (#24)
+                try:
+                    result_data = json.loads(result)
+                    if result_data.get("success") and result_data.get("mentee_id"):
+                        self._mentee_ids[user_id] = result_data["mentee_id"]
+                except (json.JSONDecodeError, KeyError):
+                    pass
             elif function_name == "create_match":
                 result = _run_async(self.tools.create_match(**args))
             elif function_name == "get_mentor_details":

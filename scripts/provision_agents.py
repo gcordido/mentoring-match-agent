@@ -9,6 +9,13 @@ Usage:
     python scripts/provision_agents.py --recreate   # Delete and recreate all agents
     python scripts/provision_agents.py --delete     # Delete all agents
     python scripts/provision_agents.py --list       # List existing agents
+
+Content Safety:
+    Content filtering is applied at the Azure OpenAI deployment level, not per-agent.
+    Ensure the GPT-4o deployment in Azure AI Foundry has content filters enabled
+    (they are ON by default). To customize thresholds, go to:
+    Azure AI Foundry → Project → Deployments → gpt-4o → Content filters.
+    Additional input validation is enforced in the API layer (function_app.py).
 """
 
 import argparse
