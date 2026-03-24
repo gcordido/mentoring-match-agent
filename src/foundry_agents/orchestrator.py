@@ -71,7 +71,7 @@ class MentoringOrchestrator:
     def __init__(
         self,
         project_connection_string: Optional[str] = None,
-        model_deployment: str = "gpt-5.1",
+        model_deployment: str = "gpt-5.2",
     ):
         """
         Initialize the orchestrator.

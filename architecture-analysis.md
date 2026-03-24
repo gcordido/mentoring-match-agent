@@ -13,7 +13,7 @@ This document compares two architectural approaches for the Mentoring Match Agen
 - **Architecture A:** Current implementation — Microsoft Teams Bot + Bot Framework + Azure AI Foundry
 - **Architecture B:** Alternative — Azure Static Web App (custom SPA) + Azure Functions + Azure AI Foundry
 
-Both architectures share the same backend core: a connected-agents orchestrator (GPT-5.1), Cosmos DB persistence, and weighted matching logic.
+Both architectures share the same backend core: a connected-agents orchestrator (GPT-5.2), Cosmos DB persistence, and weighted matching logic.
 
 > 📐 Visual diagrams available at `.copilot/diagrams/`:
 > - `current-architecture-swa.excalidraw`
@@ -27,7 +27,7 @@ Both architectures share the same backend core: a connected-agents orchestrator 
 Mentee (Teams) ⟷ Microsoft Teams ⟷ Azure Bot Service ⟷ Azure App Service
                                                               │
                                                     Azure AI Foundry Agent Service
-                                                    ├── Orchestrator Agent (GPT-5.1)
+                                                    ├── Orchestrator Agent (GPT-5.2)
                                                     │   ├── Intake Agent
                                                     │   ├── Profile Builder Agent
                                                     │   └── Matching Agent
@@ -53,7 +53,7 @@ Mentee (Teams) ⟷ Microsoft Teams ⟷ Azure Bot Service ⟷ Azure App Service
 Mentee (Browser) ⟷ Azure Static Web App (SPA) ⟷ Azure Functions (Managed API)
                          │                                │
                     MSAL.js (Entra ID)          Azure AI Foundry Agent Service
-                                                ├── Orchestrator Agent (GPT-5.1)
+                                                ├── Orchestrator Agent (GPT-5.2)
                                                 │   ├── Intake Agent
                                                 │   ├── Profile Builder Agent
                                                 │   └── Matching Agent

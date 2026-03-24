@@ -15,7 +15,7 @@ This solution automates the mentor-mentee matching process for internship progra
 ```
 Microsoft Teams → Azure Bot Service → Multi-Agent Orchestrator → Cosmos DB
                                               ↓
-                                    Azure AI Foundry (GPT-5.1)
+                                    Azure AI Foundry (GPT-5.2)
 ```
 
 ## Prerequisites

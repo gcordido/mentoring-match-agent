@@ -23,7 +23,7 @@ resource openAi 'Microsoft.CognitiveServices/accounts@2023-10-01-preview' = {
 
 resource gpt51Deployment 'Microsoft.CognitiveServices/accounts/deployments@2023-10-01-preview' = {
   parent: openAi
-  name: 'gpt-5.1'
+  name: 'gpt-5.2'
   sku: {
     name: 'GlobalStandard'
     capacity: 30
@@ -31,7 +31,7 @@ resource gpt51Deployment 'Microsoft.CognitiveServices/accounts/deployments@2023-
   properties: {
     model: {
       format: 'OpenAI'
-      name: 'gpt-5.1'
+      name: 'gpt-5.2'
       version: '2025-04-14'
     }
   }
