@@ -8,8 +8,10 @@ Uses the stable ``azure-ai-agents`` SDK (AgentsClient).
 """
 
 import asyncio
+import concurrent.futures
 import json
 import os
+import threading
 import time
 from typing import Optional
 
@@ -21,6 +23,9 @@ from azure.ai.agents.models import (
 )
 
 from .tools import MentorTools
+
+# Max seconds to wait for a single tool call (DB query, API call, etc.)
+TOOL_CALL_TIMEOUT = 30
 
 
 def _parse_connection_string(conn_str: str) -> str:
@@ -39,19 +44,17 @@ def _parse_connection_string(conn_str: str) -> str:
     return conn_str  # Already a full URL
 
 
-def _run_async(coro):
-    """Run an async coroutine from synchronous code.
+def _run_async(coro, timeout: float = TOOL_CALL_TIMEOUT):
+    """Run an async coroutine from synchronous code with a timeout.
 
-    Handles the case where an event loop may or may not already be running.
+    Always delegates to a worker thread so the caller can enforce a
+    deadline via ``future.result(timeout=...)``.  If the timeout fires
+    the underlying thread will eventually complete on its own, but the
+    caller gets a ``TimeoutError`` immediately.
     """
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return asyncio.run(coro)
-    # If called from within a running loop, spin up a worker thread.
-    import concurrent.futures
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-        return pool.submit(asyncio.run, coro).result()
+        future = pool.submit(asyncio.run, coro)
+        return future.result(timeout=timeout)
 
 
 class MentoringOrchestrator:
@@ -68,7 +71,7 @@ class MentoringOrchestrator:
     def __init__(
         self,
         project_connection_string: Optional[str] = None,
-        model_deployment: str = "gpt-4o",
+        model_deployment: str = "gpt-5.1",
     ):
         """
         Initialize the orchestrator.
@@ -90,7 +93,8 @@ class MentoringOrchestrator:
         self.profile_builder_agent = None
         self.matching_agent = None
 
-        # Thread management
+        # Thread management (protected by _lock for concurrent access)
+        self._lock = threading.Lock()
         self.threads: dict[str, AgentThread] = {}
         # Per-user mentee_id tracking (populated after profile save)
         self._mentee_ids: dict[str, str] = {}
@@ -178,16 +182,17 @@ class MentoringOrchestrator:
     # ------------------------------------------------------------------
     def get_or_create_thread(self, user_id: str) -> AgentThread:
         """Get existing thread for user or create a new one."""
-        if user_id not in self.threads:
-            thread = self.client.threads.create()
-            self.threads[user_id] = thread
-        return self.threads[user_id]
+        with self._lock:
+            if user_id not in self.threads:
+                thread = self.client.threads.create()
+                self.threads[user_id] = thread
+            return self.threads[user_id]
 
     def reset_thread(self, user_id: str):
         """Reset a user's conversation thread."""
-        if user_id in self.threads:
-            del self.threads[user_id]
-        self._mentee_ids.pop(user_id, None)
+        with self._lock:
+            self.threads.pop(user_id, None)
+            self._mentee_ids.pop(user_id, None)
 
     # ------------------------------------------------------------------
     # Message processing
@@ -222,7 +227,10 @@ class MentoringOrchestrator:
             context_prefix = f"[Context: user_name={user_name}, user_email={user_email}]\n"
             message = "Hello, I'd like to join the mentoring program."
         elif self._mentee_ids.get(user_id):
-            context_prefix = f"[Context: mentee_id={self._mentee_ids[user_id]}]\n"
+            with self._lock:
+                mentee_id = self._mentee_ids.get(user_id)
+            if mentee_id:
+                context_prefix = f"[Context: mentee_id={mentee_id}]\n"
 
         # Add user message to thread
         self.client.messages.create(
@@ -288,23 +296,26 @@ class MentoringOrchestrator:
             args = json.loads(arguments) if arguments else {}
 
             # Route to appropriate tool (methods are async, call via helper)
-            if function_name == "get_available_mentors":
-                result = _run_async(self.tools.get_available_mentors())
-            elif function_name == "save_mentee_profile":
-                result = _run_async(self.tools.save_mentee_profile(**args))
-                # Inject mentee_id into result context for downstream agents (#24)
-                try:
-                    result_data = json.loads(result)
-                    if result_data.get("success") and result_data.get("mentee_id"):
-                        self._mentee_ids[user_id] = result_data["mentee_id"]
-                except (json.JSONDecodeError, KeyError):
-                    pass
-            elif function_name == "create_match":
-                result = _run_async(self.tools.create_match(**args))
-            elif function_name == "get_mentor_details":
-                result = _run_async(self.tools.get_mentor_details(**args))
-            else:
-                result = json.dumps({"error": f"Unknown tool: {function_name}"})
+            try:
+                if function_name == "get_available_mentors":
+                    result = _run_async(self.tools.get_available_mentors())
+                elif function_name == "save_mentee_profile":
+                    result = _run_async(self.tools.save_mentee_profile(**args))
+                    try:
+                        result_data = json.loads(result)
+                        if result_data.get("success") and result_data.get("mentee_id"):
+                            with self._lock:
+                                self._mentee_ids[user_id] = result_data["mentee_id"]
+                    except (json.JSONDecodeError, KeyError):
+                        pass
+                elif function_name == "create_match":
+                    result = _run_async(self.tools.create_match(**args))
+                elif function_name == "get_mentor_details":
+                    result = _run_async(self.tools.get_mentor_details(**args))
+                else:
+                    result = json.dumps({"error": f"Unknown tool: {function_name}"})
+            except (TimeoutError, concurrent.futures.TimeoutError):
+                result = json.dumps({"error": f"Tool '{function_name}' timed out"})
 
             tool_outputs.append(
                 ToolOutput(tool_call_id=tool_call.id, output=result)
