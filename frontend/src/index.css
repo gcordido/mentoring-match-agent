@@ -1,4 +1,22 @@
 :root {
+  /* HOLA brand palette */
+  --hola-red: #C8102E;
+  --hola-red-dark: #A00D24;
+  --hola-red-light: #F8E0E4;
+  --hola-gold: #F2A900;
+  --hola-gold-light: #FFF5D6;
+  --hola-teal: #00B2A9;
+  --hola-teal-light: #E0F7F6;
+
+  /* Neutrals */
+  --bg: #FAFAF8;
+  --bg-surface: #FFFFFF;
+  --text-primary: #1B1B1B;
+  --text-secondary: #5C5C5C;
+  --text-muted: #8A8A8A;
+  --border: #E8E8E5;
+  --border-focus: var(--hola-red);
+
   margin: 0;
   padding: 0;
 }
@@ -11,7 +29,9 @@
 
 body {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  background: var(--bg);
+  color: var(--text-primary);
 }

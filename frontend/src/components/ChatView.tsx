@@ -93,7 +93,7 @@ export default function ChatView({ userName, userEmail, onLogout }: ChatViewProp
     <div className="chat-container">
       <header className="chat-header">
         <div className="header-left">
-          <h1>🎓 Mentoring Match</h1>
+          <h1>Mentoring <span className="accent">Match</span></h1>
           <span className="user-badge">{userName}</span>
         </div>
         <div className="header-actions">
