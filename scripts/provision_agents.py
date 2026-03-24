@@ -9,6 +9,13 @@ Usage:
     python scripts/provision_agents.py --recreate   # Delete and recreate all agents
     python scripts/provision_agents.py --delete     # Delete all agents
     python scripts/provision_agents.py --list       # List existing agents
+
+Content Safety:
+    Content filtering is applied at the Azure OpenAI deployment level, not per-agent.
+    Ensure the GPT-5.1 deployment in Azure AI Foundry has content filters enabled
+    (they are ON by default). To customize thresholds, go to:
+    Azure AI Foundry → Project → Deployments → gpt-5.1 → Content filters.
+    Additional input validation is enforced in the API layer (function_app.py).
 """
 
 import argparse
@@ -46,7 +53,7 @@ AGENT_NAMES = {
     "orchestrator": "mentoring_orchestrator",
 }
 
-MODEL = "gpt-4o"
+MODEL = "gpt-5.1"
 
 
 def get_client() -> AgentsClient:
