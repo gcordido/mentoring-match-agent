@@ -89,6 +89,73 @@
   border-bottom-left-radius: 4px;
 }
 
+/* Markdown in assistant bubbles */
+.message.assistant .message-bubble p {
+  margin: 0.4em 0;
+}
+
+.message.assistant .message-bubble p:first-child {
+  margin-top: 0;
+}
+
+.message.assistant .message-bubble p:last-child {
+  margin-bottom: 0;
+}
+
+.message.assistant .message-bubble ul,
+.message.assistant .message-bubble ol {
+  margin: 0.4em 0;
+  padding-left: 1.4em;
+}
+
+.message.assistant .message-bubble li {
+  margin: 0.2em 0;
+}
+
+.message.assistant .message-bubble strong {
+  font-weight: 600;
+}
+
+.message.assistant .message-bubble a {
+  color: #3949ab;
+  text-decoration: underline;
+}
+
+.message.assistant .message-bubble code {
+  background: #f0f0f0;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 0.88em;
+}
+
+.message.assistant .message-bubble pre {
+  background: #f0f0f0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  overflow-x: auto;
+  margin: 0.4em 0;
+}
+
+.message.assistant .message-bubble pre code {
+  background: none;
+  padding: 0;
+}
+
+.message.assistant .message-bubble h1,
+.message.assistant .message-bubble h2,
+.message.assistant .message-bubble h3 {
+  margin: 0.5em 0 0.25em;
+  font-size: 1em;
+  font-weight: 600;
+}
+
+.message.assistant .message-bubble blockquote {
+  margin: 0.4em 0;
+  padding-left: 10px;
+  border-left: 3px solid #ccc;
+  color: #555;
+}
+
 /* Typing indicator */
 .typing {
   display: flex;

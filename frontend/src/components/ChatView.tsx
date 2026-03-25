@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react";
+import ReactMarkdown from "react-markdown";
 import { sendMessage, resetConversation } from "../api";
 import "./ChatView.css";
 
@@ -109,7 +110,13 @@ export default function ChatView({ userName, userEmail, onLogout }: ChatViewProp
       <div className="messages-area">
         {messages.map((msg, i) => (
           <div key={i} className={`message ${msg.role}`}>
-            <div className="message-bubble">{msg.content}</div>
+            <div className="message-bubble">
+              {msg.role === "assistant" ? (
+                <ReactMarkdown>{msg.content}</ReactMarkdown>
+              ) : (
+                msg.content
+              )}
+            </div>
           </div>
         ))}
         {loading && (

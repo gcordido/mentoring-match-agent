@@ -289,84 +289,13 @@ class MentoringOrchestrator:
         if not response:
             return "I'm sorry, I didn't get a response. Please try again."
 
-        # Check for stage transitions
-        new_stage = self._get_stage(user_id)
-
+        # Check for consent marker (intake → profile transition)
         if stage == STAGE_INTAKE and not transition_triggered:
             if _CONSENT_MARKER in response:
                 response = response.replace(_CONSENT_MARKER, "").strip()
-                new_stage = STAGE_PROFILE
                 self._set_stage(user_id, STAGE_PROFILE)
 
-        if new_stage != stage and new_stage != STAGE_COMPLETE:
-            # Transition: bootstrap the next agent with context
-            bridge_response = self._bootstrap_next_stage(
-                user_id, user_name, user_email, new_stage
-            )
-            if bridge_response:
-                response = response + "\n\n" + bridge_response
-
         return response
-
-    def _bootstrap_next_stage(
-        self, user_id: str, user_name: str, user_email: str, stage: str
-    ) -> str:
-        """Send an initial context message to the next stage's agent."""
-        agent = self._get_agent_for_stage(stage)
-        thread = self._get_or_create_thread(user_id, stage)
-
-        if stage == STAGE_PROFILE:
-            context = (
-                f"[Context: user_name={user_name}, user_email={user_email}]\n"
-                "The intern has just consented to share their information. "
-                "Please start gathering their profile."
-            )
-        elif stage == STAGE_MATCHING:
-            with self._lock:
-                mentee_id = self._mentee_ids.get(user_id, "unknown")
-            context = (
-                f"[Context: mentee_id={mentee_id}]\n"
-                "The intern's profile has been saved. "
-                "Please find them the best mentor match."
-            )
-        else:
-            return ""
-
-        self.client.messages.create(
-            thread_id=thread.id, role="user", content=context
-        )
-        run = self.client.runs.create(
-            thread_id=thread.id, agent_id=agent.id
-        )
-
-        timeout_seconds = 90
-        start_time = time.monotonic()
-        while run.status in ("queued", "in_progress", "requires_action"):
-            if time.monotonic() - start_time > timeout_seconds:
-                try:
-                    self.client.runs.cancel(thread_id=thread.id, run_id=run.id)
-                except Exception:
-                    pass
-                return ""
-
-            if run.status == "requires_action":
-                tool_outputs, _ = self._handle_tool_calls(run, user_id, stage)
-                run = self.client.runs.submit_tool_outputs(
-                    thread_id=thread.id,
-                    run_id=run.id,
-                    tool_outputs=tool_outputs,
-                )
-            else:
-                time.sleep(0.5)
-                run = self.client.runs.get(thread_id=thread.id, run_id=run.id)
-
-        if run.status == "failed":
-            return ""
-
-        last = self.client.messages.get_last_message_text_by_role(
-            thread_id=thread.id, role="assistant"
-        )
-        return last.text.value if last else ""
 
     # ------------------------------------------------------------------
     # Tool-call handling
