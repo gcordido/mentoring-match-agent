@@ -1,9 +1,9 @@
 # Mentoring Match Agent - Progress Document
 
-> **Last Updated:** 2026-03-19T17:45:00Z
+> **Last Updated:** 2026-03-25T23:36:00Z
 > **Project Location:** `/Users/gcordido/Local Documents/Projects/2026/mentoring-match-agent`
 > **GitHub Repo:** https://github.com/gcordido/mentoring-match-agent (private)
-> **Issues:** 21 open issues created from pending tasks
+> **Issues:** 7 open issues (10 closed via code review + consolidation)
 
 ---
 
@@ -24,6 +24,9 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 | 2026-02-12 | Updated Bot Service Bicep with tenant ID and dynamic messaging endpoint | SingleTenant bots require msaAppTenantId; endpoint now points to App Service |
 | 2026-03-16 | Pivoted from Architecture A (Teams Bot) to Architecture B (Static Web App) | App Service VM quota blocked; SWA is serverless (no quota), fewer Azure resources (4 vs 5), browser-accessible, supports admin panel |
 | 2026-03-19 | Created Azure AI Foundry Hub + Project | Required for Agent Service orchestrator; connected existing OpenAI resource |
+| 2026-03-25 | UX redesign: purple theme, dark mode, react-markdown | HOLA brand styling, system dark mode with SVG toggle, markdown chat bubbles |
+| 2026-03-25 | Removed auto-bootstrap on stage transitions | Users now see each agent's response before next stage; matching agent auto-starts via prompt |
+| 2026-03-25 | Issue consolidation: 21→7 open issues | Closed duplicates (#5→#18, #19→#9), verified completed (#6, #8, #10-13, #16-17, #21-25) |
 
 ---
 
@@ -89,6 +92,27 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 | Replace MSAL.js with SWA auth | ✅ Done | 2026-03-17 | Removed `@azure/msal-browser`/`@azure/msal-react`; frontend now uses `/.auth/me` + `/.auth/login/aad` |
 | Add @microsoft.com domain check | ✅ Done | 2026-03-17 | API layer checks `X-MS-CLIENT-PRINCIPAL` email domain; returns 403 for non-Microsoft accounts |
 
+### Phase 8: UX Redesign 🆕
+| Task | Status | Date | Notes |
+|------|--------|------|-------|
+| HOLA brand UI redesign | ✅ Done | 2026-03-25 | Purple theme (#6856ac), CSS variables, login page branding |
+| Dark mode (system + toggle) | ✅ Done | 2026-03-25 | `prefers-color-scheme` default, SVG sun/moon toggle, localStorage persist |
+| React-markdown chat bubbles | ✅ Done | 2026-03-25 | Assistant messages render with markdown formatting |
+| Remove auto-bootstrap | ✅ Done | 2026-03-25 | Stage transitions no longer auto-fire next agent; user sees current response first |
+| Profile builder bullet lists | ✅ Done | 2026-03-25 | Business functions and mentoring areas as markdown bullet lists |
+| Clean match output | ✅ Done | 2026-03-25 | Removed confidence score display, replaced next steps with warm congratulations |
+| Re-provision agents | ✅ Done | 2026-03-25 | All 3 agents recreated with updated prompts |
+| Fix main.parameters.json | ✅ Done | 2026-03-17 | Removed stale Bot Service params, added aiProjectConnectionString |
+| Fix Python imports for deployment | ✅ Done | 2026-03-17 | Relative `..data` → absolute `data` in tools.py; removed `src/api/__init__.py` |
+| Combine azd services | ✅ Done | 2026-03-17 | Single `web` service with prepackage hook builds frontend + copies API |
+| Provision SWA via `azd up` | ✅ Done | 2026-03-17 | `swa-7ixoc6nkkn3ho` at `icy-stone-09d17cd0f.1.azurestaticapps.net` |
+| Configure Entra ID for SWA | ✅ Done | 2026-03-17 | Redirect URI + AZURE_CLIENT_ID + AZURE_CLIENT_SECRET app settings |
+| Deploy frontend to SWA | ✅ Done | 2026-03-17 | Frontend serving at SWA endpoint (HTTP 200) |
+| Fix SWA managed functions 404 | ✅ Done | 2026-03-17 | Added postdeploy hook with `--api-language python --api-version 3.11`; lazy imports in function_app.py |
+| Fix Entra ID login | ✅ Done | 2026-03-17 | Changed to multi-tenant, enabled ID token issuance, added Graph User.Read permission |
+| Replace MSAL.js with SWA auth | ✅ Done | 2026-03-17 | Removed `@azure/msal-browser`/`@azure/msal-react`; frontend now uses `/.auth/me` + `/.auth/login/aad` |
+| Add @microsoft.com domain check | ✅ Done | 2026-03-17 | API layer checks `X-MS-CLIENT-PRINCIPAL` email domain; returns 403 for non-Microsoft accounts |
+
 ### Phase 4: Testing
 | Task | Status | Date | Notes |
 |------|--------|------|-------|
@@ -123,50 +147,54 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 
 ## Pending Tasks 🔲
 
-### Phase 1: Azure Deployment (Required)
+### Phase 1: Database Setup (Blocking E2E Testing)
 | Task | Priority | Blocked By | Issue | Notes |
 |------|----------|------------|-------|-------|
-| ~~Run `azd init`~~ | ✅ Done | - | [#1](https://github.com/gcordido/mentoring-match-agent/issues/1) | Completed 2026-02-04, env: `dev` |
-| Run `azd up` | High | #1 | [#2](https://github.com/gcordido/mentoring-match-agent/issues/2) | ✅ All resources deployed: Cosmos DB, OpenAI, SWA, AI Foundry Hub+Project. App settings verified. |
-| Create Microsoft Entra ID app registration | ✅ Done | Azure subscription | [#3](https://github.com/gcordido/mentoring-match-agent/issues/3) | App ID: `0eb453eb-8e2d-4a4e-9ae2-c607fddc492e`, Tenant: `717acbfa-5ca9-4725-ae98-de0406a99e1a` |
-| Populate `.env` with credentials | High | #2 | [#4](https://github.com/gcordido/mentoring-match-agent/issues/4) | ✅ Created .env with all values. AZURE_AI_PROJECT_CONNECTION_STRING set. |
+| Seed Cosmos DB with sample mentors | **High** | Cosmos DB access | [#18](https://github.com/gcordido/mentoring-match-agent/issues/18) | `python -m src.data.seed` — script updated for interest-based profiles but hasn't been run |
 
-### Phase 2: Database Setup
+### Phase 2: Testing
 | Task | Priority | Blocked By | Issue | Notes |
 |------|----------|------------|-------|-------|
-| Run seed script to populate mentors | Medium | #2 | [#5](https://github.com/gcordido/mentoring-match-agent/issues/5) | `python -m src.data.seed` |
-| Verify Cosmos DB containers created | Medium | #2 | [#6](https://github.com/gcordido/mentoring-match-agent/issues/6) | mentors, mentees, matches |
+| Update tests for Foundry agents | Medium | - | [#7](https://github.com/gcordido/mentoring-match-agent/issues/7) | Need tests for tools.py (get_available_mentors, save_mentee_profile, create_match, get_mentor_details) |
+| End-to-end conversation test | **High** | #18 | [#9](https://github.com/gcordido/mentoring-match-agent/issues/9) | Full SWA flow: login → consent → profile → match. Consolidated from #9 + #19 |
 
-### Phase 3: Testing
+### Phase 3: Documentation
 | Task | Priority | Blocked By | Issue | Notes |
 |------|----------|------------|-------|-------|
-| Update tests for Foundry agents | Medium | - | [#7](https://github.com/gcordido/mentoring-match-agent/issues/7) | Test tools.py functions |
-| Test with Bot Framework Emulator | Medium | #4 | [#8](https://github.com/gcordido/mentoring-match-agent/issues/8) | Download from MS |
-| End-to-end conversation test | Medium | #8 | [#9](https://github.com/gcordido/mentoring-match-agent/issues/9) | Test full flow |
+| Create admin documentation | Low | Testing complete | [#14](https://github.com/gcordido/mentoring-match-agent/issues/14) | How to manage mentors, view matches, reset sessions |
+| Create user guide | Low | Testing complete | [#15](https://github.com/gcordido/mentoring-match-agent/issues/15) | For mentees — conversation walkthrough, FAQ |
 
-### Phase 4: Teams Integration
+### Phase 4: Future Enhancements
 | Task | Priority | Blocked By | Issue | Notes |
 |------|----------|------------|-------|-------|
-| Configure Teams channel in Bot Service | Medium | #2 | [#10](https://github.com/gcordido/mentoring-match-agent/issues/10) | Azure Portal |
-| Deploy bot to Azure App Service | Medium | #2 | [#11](https://github.com/gcordido/mentoring-match-agent/issues/11) | `azd deploy` |
-| Install bot in Teams | Low | #10 | [#12](https://github.com/gcordido/mentoring-match-agent/issues/12) | Create Teams app manifest |
-| Test in Teams | Low | #12 | [#13](https://github.com/gcordido/mentoring-match-agent/issues/13) | Full integration test |
+| Configurable matching platform | Low | E2E working | [#20](https://github.com/gcordido/mentoring-match-agent/issues/20) | Epic: config-driven profiles, Jinja2 prompts, multiple matching modes. Not started. |
+| Build admin dashboard | Low | E2E working | [#27](https://github.com/gcordido/mentoring-match-agent/issues/27) | Admin API + frontend for managing matches, mentors, mentees. Not started. |
 
-### Phase 5: Documentation & Polish
-| Task | Priority | Blocked By | Issue | Notes |
-|------|----------|------------|-------|-------|
-| Create admin documentation | Low | Testing complete | [#14](https://github.com/gcordido/mentoring-match-agent/issues/14) | How to manage mentors |
-| Create user guide | Low | Testing complete | [#15](https://github.com/gcordido/mentoring-match-agent/issues/15) | For mentees |
-| Remove legacy agent code | Low | Foundry working | [#16](https://github.com/gcordido/mentoring-match-agent/issues/16) | Clean up src/agents/ |
+### Closed Issues (Verified ✅)
+| Issue | Status | Notes |
+|-------|--------|-------|
+| [#1](https://github.com/gcordido/mentoring-match-agent/issues/1) azd init | ✅ Closed | Completed 2026-02-04 |
+| [#2](https://github.com/gcordido/mentoring-match-agent/issues/2) azd up | ✅ Closed | All resources deployed |
+| [#3](https://github.com/gcordido/mentoring-match-agent/issues/3) Entra ID registration | ✅ Closed | App registered |
+| [#4](https://github.com/gcordido/mentoring-match-agent/issues/4) .env credentials | ✅ Closed | All values populated |
+| [#5](https://github.com/gcordido/mentoring-match-agent/issues/5) Seed mentors | ✅ Closed | Duplicate of #18 |
+| [#6](https://github.com/gcordido/mentoring-match-agent/issues/6) Verify containers | ✅ Closed | Containers exist in Cosmos DB |
+| [#8](https://github.com/gcordido/mentoring-match-agent/issues/8) Bot Emulator test | ✅ Closed | Superseded by SWA architecture |
+| [#10-13](https://github.com/gcordido/mentoring-match-agent/issues/10) Teams integration | ✅ Closed | Superseded by SWA architecture |
+| [#16](https://github.com/gcordido/mentoring-match-agent/issues/16) Remove legacy code | ✅ Closed | Legacy agent files removed |
+| [#17](https://github.com/gcordido/mentoring-match-agent/issues/17) SDK migration | ✅ Closed | Migrated to azure-ai-agents |
+| [#19](https://github.com/gcordido/mentoring-match-agent/issues/19) SWA e2e test | ✅ Closed | Consolidated into #9 |
+| [#21](https://github.com/gcordido/mentoring-match-agent/issues/21) Content Safety | ✅ Closed | Handled at OpenAI deployment level |
+| [#22](https://github.com/gcordido/mentoring-match-agent/issues/22) Polling timeout | ✅ Closed | 90s timeout + run cancellation |
+| [#23](https://github.com/gcordido/mentoring-match-agent/issues/23) Prompt injection | ✅ Closed | `_INJECTION_GUARD` on all prompts |
+| [#24](https://github.com/gcordido/mentoring-match-agent/issues/24) Mentee ID passing | ✅ Closed | Explicit context injection |
+| [#25](https://github.com/gcordido/mentoring-match-agent/issues/25) Anonymous fallback | ✅ Closed | Returns 401 without auth |
 
-### Phase 8: Security & Robustness
-| Task | Priority | Blocked By | Issue | Notes |
-|------|----------|------------|-------|-------|
-| Enable Azure AI Content Safety filters | Critical | - | [#21](https://github.com/gcordido/mentoring-match-agent/issues/21) | Agents created without content filtering policies; users could elicit harmful content |
-| Add timeout to agent run polling | High | - | [#22](https://github.com/gcordido/mentoring-match-agent/issues/22) | `process_message()` can hang indefinitely if a run gets stuck; blocks Azure Function |
-| Add prompt injection defenses | High | - | [#23](https://github.com/gcordido/mentoring-match-agent/issues/23) | Prompts don't resist override attempts ("ignore instructions", "reveal system prompt") |
-| Fix mentee ID context passing | High | - | [#24](https://github.com/gcordido/mentoring-match-agent/issues/24) | Matching agent parses mentee_id from thread history instead of receiving it explicitly |
-| Remove anonymous user fallback | Medium | - | [#25](https://github.com/gcordido/mentoring-match-agent/issues/25) | Falls back to user_id="anonymous" when auth header missing; users could share threads |
+---
+
+## Next Immediate Action
+
+**Seed Cosmos DB** (#18) — The matching flow can't work end-to-end until mentors exist in the database. Run `python -m src.data.seed` with proper credentials.
 
 ---
 
