@@ -67,6 +67,19 @@ def _load_orchestrator():
     return get_orchestrator()
 
 
+def _init_error_response(exc: Exception) -> func.HttpResponse:
+    """Return a 500 with the actual exception for debugging."""
+    import traceback
+    tb = traceback.format_exception(type(exc), exc, exc.__traceback__)
+    detail = "".join(tb[-3:])  # Last 3 frames
+    logger.exception("Failed to initialize orchestrator: %s", exc)
+    return func.HttpResponse(
+        json.dumps({"error": f"API initialization failure", "detail": str(exc), "trace": detail}),
+        status_code=500,
+        mimetype="application/json",
+    )
+
+
 @app.route(route="chat", methods=["POST"])
 def chat(req: func.HttpRequest) -> func.HttpResponse:
     """
@@ -107,19 +120,16 @@ def chat(req: func.HttpRequest) -> func.HttpResponse:
     try:
         orchestrator = _load_orchestrator()
     except Exception as exc:
-        logger.exception("Failed to initialize orchestrator: %s", exc)
-        return func.HttpResponse(
-            json.dumps({"error": "API initialization failure"}),
-            status_code=500,
-            mimetype="application/json",
-        )
+        return _init_error_response(exc)
 
     try:
         response = orchestrator.process_message(user_id, user_name, user_email, message)
     except Exception as exc:
+        import traceback
+        tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)[-3:])
         logger.exception("Error processing message: %s", exc)
         return func.HttpResponse(
-            json.dumps({"error": "An error occurred processing your message"}),
+            json.dumps({"error": "An error occurred processing your message", "detail": str(exc), "trace": tb}),
             status_code=500,
             mimetype="application/json",
         )
@@ -156,12 +166,7 @@ def reset(req: func.HttpRequest) -> func.HttpResponse:
     try:
         orchestrator = _load_orchestrator()
     except Exception as exc:
-        logger.exception("Failed to initialize orchestrator: %s", exc)
-        return func.HttpResponse(
-            json.dumps({"error": "API initialization failure"}),
-            status_code=500,
-            mimetype="application/json",
-        )
+        return _init_error_response(exc)
 
     try:
         orchestrator.reset_thread(user_id)
