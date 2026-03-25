@@ -79,7 +79,7 @@ class CosmosRepository:
     # Mentee operations
     async def create_mentee(self, mentee: MenteeProfile) -> MenteeProfile:
         """Create a new mentee profile."""
-        data = mentee.model_dump(by_alias=True)
+        data = mentee.model_dump(by_alias=True, mode="json")
         data["partitionKey"] = mentee.partition_key
         self.mentees_container.create_item(body=data)
         return mentee
@@ -108,7 +108,7 @@ class CosmosRepository:
 
     async def update_mentee(self, mentee: MenteeProfile) -> MenteeProfile:
         """Update a mentee profile."""
-        data = mentee.model_dump(by_alias=True)
+        data = mentee.model_dump(by_alias=True, mode="json")
         data["partitionKey"] = mentee.partition_key
         self.mentees_container.upsert_item(body=data)
         return mentee
@@ -116,7 +116,7 @@ class CosmosRepository:
     # Match operations
     async def create_match(self, match: Match) -> Match:
         """Create a new match record."""
-        data = match.model_dump(by_alias=True)
+        data = match.model_dump(by_alias=True, mode="json")
         data["partitionKey"] = match.partition_key
         self.matches_container.create_item(body=data)
         return match

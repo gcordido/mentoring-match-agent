@@ -1,6 +1,7 @@
 """Tools for Foundry Agents to interact with Cosmos DB."""
 
 import json
+from datetime import datetime
 
 try:
     from data.repository import CosmosRepository
@@ -8,6 +9,13 @@ try:
 except ImportError:
     from src.data.repository import CosmosRepository
     from src.data.models import MenteeProfile, MentorProfile, Match
+
+
+def _json_default(obj):
+    """Handle datetime serialization for json.dumps."""
+    if isinstance(obj, datetime):
+        return obj.isoformat()
+    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
 
 
 class MentorTools:
@@ -54,7 +62,7 @@ class MentorTools:
                 "max_mentees": m.max_mentees,
             })
         
-        return json.dumps({"available_mentors": mentor_list, "count": len(mentor_list)})
+        return json.dumps({"available_mentors": mentor_list, "count": len(mentor_list)}, default=_json_default)
 
     async def save_mentee_profile(
         self,
@@ -112,7 +120,7 @@ class MentorTools:
             "success": True,
             "mentee_id": mentee.id,
             "message": f"Profile created for {name}",
-        })
+        }, default=_json_default)
 
     async def create_match(
         self,
@@ -160,7 +168,7 @@ class MentorTools:
             "mentee_id": mentee_id,
             "mentor_id": mentor_id,
             "confidence_score": confidence_score,
-        })
+        }, default=_json_default)
 
     async def get_mentor_details(self, mentor_id: str) -> str:
         """
@@ -194,7 +202,7 @@ class MentorTools:
             "interesting_fact": mentor.interesting_fact,
             "current_mentees": mentor.current_mentees,
             "max_mentees": mentor.max_mentees,
-        })
+        }, default=_json_default)
 
 
 # Tool definitions for Foundry Agent Service registration

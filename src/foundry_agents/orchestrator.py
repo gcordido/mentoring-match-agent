@@ -1,10 +1,13 @@
 """
 Mentoring Orchestrator using Azure AI Foundry Agent Service.
 
-Looks up pre-provisioned agents and delegates to them at runtime.
-Agent creation is handled separately by ``scripts/provision_agents.py``.
+Uses a code-based state machine to route messages to the appropriate
+sub-agent (intake → profile_builder → matching).  Each sub-agent runs
+independently via the Foundry Agent Service; orchestration logic lives
+in Python, not in a connected-agents AI agent.
 
-Uses the stable ``azure-ai-agents`` SDK (AgentsClient).
+Agent creation is handled separately by ``scripts/provision_agents.py``.
+Uses the ``azure-ai-agents`` SDK (AgentsClient).
 """
 
 import asyncio
@@ -27,6 +30,15 @@ from .tools import MentorTools
 # Max seconds to wait for a single tool call (DB query, API call, etc.)
 TOOL_CALL_TIMEOUT = 30
 
+# Conversation stages
+STAGE_INTAKE = "intake"
+STAGE_PROFILE = "profile"
+STAGE_MATCHING = "matching"
+STAGE_COMPLETE = "complete"
+
+# Consent detection: explicit marker from intake agent
+_CONSENT_MARKER = "[CONSENT_GIVEN]"
+
 
 def _parse_connection_string(conn_str: str) -> str:
     """Convert a legacy connection string to an endpoint URL for AgentsClient."""
@@ -41,17 +53,11 @@ def _parse_connection_string(conn_str: str) -> str:
             f"/resourceGroups/{resource_group}/providers"
             f"/Microsoft.MachineLearningServices/workspaces/{project_name}"
         )
-    return conn_str  # Already a full URL
+    return conn_str
 
 
 def _run_async(coro, timeout: float = TOOL_CALL_TIMEOUT):
-    """Run an async coroutine from synchronous code with a timeout.
-
-    Always delegates to a worker thread so the caller can enforce a
-    deadline via ``future.result(timeout=...)``.  If the timeout fires
-    the underlying thread will eventually complete on its own, but the
-    caller gets a ``TimeoutError`` immediately.
-    """
+    """Run an async coroutine from synchronous code with a timeout."""
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
         future = pool.submit(asyncio.run, coro)
         return future.result(timeout=timeout)
@@ -61,11 +67,10 @@ class MentoringOrchestrator:
     """
     Multi-agent orchestrator for the mentoring matching system.
 
-    Uses Azure AI Foundry Agent Service with the connected agents pattern:
-    - Orchestrator (primary) coordinates the flow
-    - Intake Agent (connected) handles welcome/consent
-    - Profile Builder (connected) gathers mentee information
-    - Matching Agent (connected) finds best mentor match
+    Uses a Python state machine to coordinate three Foundry agents:
+    - Intake Agent: welcomes user and collects consent
+    - Profile Builder: gathers mentee information
+    - Matching Agent: finds best mentor match
     """
 
     def __init__(
@@ -73,30 +78,21 @@ class MentoringOrchestrator:
         project_connection_string: Optional[str] = None,
         model_deployment: str = "gpt-5.2",
     ):
-        """
-        Initialize the orchestrator.
-
-        Args:
-            project_connection_string: Azure AI Foundry project connection string.
-                                      Falls back to AZURE_AI_PROJECT_CONNECTION_STRING env var.
-            model_deployment: Name of the model deployment to use.
-        """
         self.connection_string = project_connection_string or os.getenv(
             "AZURE_AI_PROJECT_CONNECTION_STRING"
         )
         self.model_deployment = model_deployment
         self.tools = MentorTools()
 
-        # Agent references (created on setup)
-        self.orchestrator_agent = None
+        # Agent references (loaded on first use)
         self.intake_agent = None
         self.profile_builder_agent = None
         self.matching_agent = None
 
-        # Thread management (protected by _lock for concurrent access)
+        # Per-user state (protected by _lock)
         self._lock = threading.Lock()
-        self.threads: dict[str, AgentThread] = {}
-        # Per-user mentee_id tracking (populated after profile save)
+        self._user_stages: dict[str, str] = {}
+        self._user_threads: dict[str, dict[str, AgentThread]] = {}
         self._mentee_ids: dict[str, str] = {}
 
         self._client: Optional[AgentsClient] = None
@@ -110,9 +106,6 @@ class MentoringOrchestrator:
                     "Azure AI Foundry project connection string is required. "
                     "Set AZURE_AI_PROJECT_CONNECTION_STRING environment variable."
                 )
-            # Prefer explicit ClientSecretCredential when env vars are set
-            # (SWA managed functions doesn't support managed identity)
-            # Note: AZURE_TENANT_ID is reserved by SWA, so we use APP_TENANT_ID
             tenant_id = os.getenv("AZURE_TENANT_ID") or os.getenv("APP_TENANT_ID")
             client_id = os.getenv("AZURE_CLIENT_ID")
             client_secret = os.getenv("AZURE_CLIENT_SECRET")
@@ -131,16 +124,14 @@ class MentoringOrchestrator:
     # Agent lifecycle
     # ------------------------------------------------------------------
 
-    # Agent names used for lookup
     _AGENT_NAMES = {
         "intake": "intake_agent",
         "profile_builder": "profile_builder",
         "matching": "matching_agent",
-        "orchestrator": "mentoring_orchestrator",
     }
 
     def _find_existing_agents(self) -> dict[str, object]:
-        """Look up already-created agents by name. Returns {name: Agent}."""
+        """Look up already-created agents by name."""
         found: dict[str, object] = {}
         for agent in self.client.list_agents():
             if agent.name in self._AGENT_NAMES.values():
@@ -148,55 +139,60 @@ class MentoringOrchestrator:
         return found
 
     def setup_agents(self):
-        """
-        Look up pre-provisioned agents in the Foundry Agent Service.
-
-        Agents must be created ahead of time using:
-            python scripts/provision_agents.py
-
-        Raises RuntimeError if any required agent is missing.
-        """
+        """Look up pre-provisioned agents. Raises RuntimeError if any missing."""
         existing = self._find_existing_agents()
 
         self.intake_agent = existing.get(self._AGENT_NAMES["intake"])
         self.profile_builder_agent = existing.get(self._AGENT_NAMES["profile_builder"])
         self.matching_agent = existing.get(self._AGENT_NAMES["matching"])
-        self.orchestrator_agent = existing.get(self._AGENT_NAMES["orchestrator"])
 
-        # Verify all agents are present
-        missing = []
-        for key, name in self._AGENT_NAMES.items():
-            if name not in existing:
-                missing.append(name)
-
+        missing = [n for n in self._AGENT_NAMES.values() if n not in existing]
         if missing:
             raise RuntimeError(
                 f"Missing pre-provisioned agents: {', '.join(missing)}. "
                 f"Run 'python scripts/provision_agents.py' to create them."
             )
-
         print(f"Loaded {len(existing)} agents from AI Foundry")
 
     # ------------------------------------------------------------------
-    # Thread management
+    # Per-user state helpers
     # ------------------------------------------------------------------
-    def get_or_create_thread(self, user_id: str) -> AgentThread:
-        """Get existing thread for user or create a new one."""
+
+    def _get_stage(self, user_id: str) -> str:
         with self._lock:
-            if user_id not in self.threads:
-                thread = self.client.threads.create()
-                self.threads[user_id] = thread
-            return self.threads[user_id]
+            return self._user_stages.get(user_id, STAGE_INTAKE)
+
+    def _set_stage(self, user_id: str, stage: str):
+        with self._lock:
+            self._user_stages[user_id] = stage
+
+    def _get_agent_for_stage(self, stage: str):
+        """Return the agent object for a given stage."""
+        return {
+            STAGE_INTAKE: self.intake_agent,
+            STAGE_PROFILE: self.profile_builder_agent,
+            STAGE_MATCHING: self.matching_agent,
+        }.get(stage)
+
+    def _get_or_create_thread(self, user_id: str, stage: str) -> AgentThread:
+        """Get or create a thread for a specific user + stage."""
+        with self._lock:
+            user_threads = self._user_threads.setdefault(user_id, {})
+            if stage not in user_threads:
+                user_threads[stage] = self.client.threads.create()
+            return user_threads[stage]
 
     def reset_thread(self, user_id: str):
-        """Reset a user's conversation thread."""
+        """Reset all state for a user."""
         with self._lock:
-            self.threads.pop(user_id, None)
+            self._user_threads.pop(user_id, None)
+            self._user_stages.pop(user_id, None)
             self._mentee_ids.pop(user_id, None)
 
     # ------------------------------------------------------------------
     # Message processing
     # ------------------------------------------------------------------
+
     def process_message(
         self,
         user_id: str,
@@ -204,48 +200,51 @@ class MentoringOrchestrator:
         user_email: str,
         message: str,
     ) -> str:
-        """
-        Process a message from the user through the orchestrator.
-
-        Args:
-            user_id: Unique identifier for the user
-            user_name: User's display name
-            user_email: User's email address
-            message: The user's message
-
-        Returns:
-            The agent's response text
-        """
-        if not self.orchestrator_agent:
+        """Process a user message through the state-machine orchestrator."""
+        if not self.intake_agent:
             self.setup_agents()
 
-        thread = self.get_or_create_thread(user_id)
+        stage = self._get_stage(user_id)
 
-        # Add context as system-like prefix on the first interaction
+        if stage == STAGE_COMPLETE:
+            return (
+                "You've already been matched with a mentor! 🎉 "
+                "If you need to start over, click the Restart button."
+            )
+
+        agent = self._get_agent_for_stage(stage)
+        thread = self._get_or_create_thread(user_id, stage)
+
+        # Build context prefix
         context_prefix = ""
         if not message:
-            context_prefix = f"[Context: user_name={user_name}, user_email={user_email}]\n"
+            context_prefix = (
+                f"[Context: user_name={user_name}, user_email={user_email}]\n"
+            )
             message = "Hello, I'd like to join the mentoring program."
-        elif self._mentee_ids.get(user_id):
+        elif stage == STAGE_MATCHING:
             with self._lock:
                 mentee_id = self._mentee_ids.get(user_id)
             if mentee_id:
                 context_prefix = f"[Context: mentee_id={mentee_id}]\n"
 
-        # Add user message to thread
+        # Send message to the current agent's thread
         self.client.messages.create(
             thread_id=thread.id,
             role="user",
             content=context_prefix + message,
         )
 
-        # Run the orchestrator agent
+        # Run the agent
         run = self.client.runs.create(
             thread_id=thread.id,
-            agent_id=self.orchestrator_agent.id,
+            agent_id=agent.id,
         )
 
-        # Poll for completion, handling tool calls along the way
+        # Track whether a stage transition was triggered by tool calls
+        transition_triggered = False
+
+        # Poll with timeout
         timeout_seconds = 90
         start_time = time.monotonic()
         while run.status in ("queued", "in_progress", "requires_action"):
@@ -260,7 +259,11 @@ class MentoringOrchestrator:
                 )
 
             if run.status == "requires_action":
-                tool_outputs = self._handle_tool_calls(run, user_id)
+                tool_outputs, did_transition = self._handle_tool_calls(
+                    run, user_id, stage
+                )
+                if did_transition:
+                    transition_triggered = True
                 run = self.client.runs.submit_tool_outputs(
                     thread_id=thread.id,
                     run_id=run.id,
@@ -271,31 +274,116 @@ class MentoringOrchestrator:
                 run = self.client.runs.get(thread_id=thread.id, run_id=run.id)
 
         if run.status == "failed":
-            return "I'm sorry, something went wrong. Please try again or type 'restart' to start over."
+            error_detail = getattr(run, "last_error", None)
+            return (
+                f"I'm sorry, something went wrong ({error_detail}). "
+                "Please try again or type 'restart' to start over."
+            )
 
-        # Retrieve the latest assistant message
+        # Get the agent's response
         last = self.client.messages.get_last_message_text_by_role(
-            thread_id=thread.id,
-            role="assistant",
+            thread_id=thread.id, role="assistant"
         )
-        if last:
-            return last.text.value
+        response = last.text.value if last else ""
 
-        return "I'm sorry, I didn't get a response. Please try again."
+        if not response:
+            return "I'm sorry, I didn't get a response. Please try again."
+
+        # Check for stage transitions
+        new_stage = self._get_stage(user_id)
+
+        if stage == STAGE_INTAKE and not transition_triggered:
+            if _CONSENT_MARKER in response:
+                response = response.replace(_CONSENT_MARKER, "").strip()
+                new_stage = STAGE_PROFILE
+                self._set_stage(user_id, STAGE_PROFILE)
+
+        if new_stage != stage and new_stage != STAGE_COMPLETE:
+            # Transition: bootstrap the next agent with context
+            bridge_response = self._bootstrap_next_stage(
+                user_id, user_name, user_email, new_stage
+            )
+            if bridge_response:
+                response = response + "\n\n" + bridge_response
+
+        return response
+
+    def _bootstrap_next_stage(
+        self, user_id: str, user_name: str, user_email: str, stage: str
+    ) -> str:
+        """Send an initial context message to the next stage's agent."""
+        agent = self._get_agent_for_stage(stage)
+        thread = self._get_or_create_thread(user_id, stage)
+
+        if stage == STAGE_PROFILE:
+            context = (
+                f"[Context: user_name={user_name}, user_email={user_email}]\n"
+                "The intern has just consented to share their information. "
+                "Please start gathering their profile."
+            )
+        elif stage == STAGE_MATCHING:
+            with self._lock:
+                mentee_id = self._mentee_ids.get(user_id, "unknown")
+            context = (
+                f"[Context: mentee_id={mentee_id}]\n"
+                "The intern's profile has been saved. "
+                "Please find them the best mentor match."
+            )
+        else:
+            return ""
+
+        self.client.messages.create(
+            thread_id=thread.id, role="user", content=context
+        )
+        run = self.client.runs.create(
+            thread_id=thread.id, agent_id=agent.id
+        )
+
+        timeout_seconds = 90
+        start_time = time.monotonic()
+        while run.status in ("queued", "in_progress", "requires_action"):
+            if time.monotonic() - start_time > timeout_seconds:
+                try:
+                    self.client.runs.cancel(thread_id=thread.id, run_id=run.id)
+                except Exception:
+                    pass
+                return ""
+
+            if run.status == "requires_action":
+                tool_outputs, _ = self._handle_tool_calls(run, user_id, stage)
+                run = self.client.runs.submit_tool_outputs(
+                    thread_id=thread.id,
+                    run_id=run.id,
+                    tool_outputs=tool_outputs,
+                )
+            else:
+                time.sleep(0.5)
+                run = self.client.runs.get(thread_id=thread.id, run_id=run.id)
+
+        if run.status == "failed":
+            return ""
+
+        last = self.client.messages.get_last_message_text_by_role(
+            thread_id=thread.id, role="assistant"
+        )
+        return last.text.value if last else ""
 
     # ------------------------------------------------------------------
     # Tool-call handling
     # ------------------------------------------------------------------
-    def _handle_tool_calls(self, run, user_id: str) -> list[ToolOutput]:
-        """Handle tool calls from the agent."""
+
+    def _handle_tool_calls(
+        self, run, user_id: str, stage: str
+    ) -> tuple[list[ToolOutput], bool]:
+        """Handle tool calls. Returns (outputs, did_stage_transition)."""
         tool_outputs: list[ToolOutput] = []
+        did_transition = False
 
         for tool_call in run.required_action.submit_tool_outputs.tool_calls:
             function_name = tool_call.function.name
             arguments = tool_call.function.arguments
             args = json.loads(arguments) if arguments else {}
 
-            # Route to appropriate tool (methods are async, call via helper)
             try:
                 if function_name == "get_available_mentors":
                     result = _run_async(self.tools.get_available_mentors())
@@ -306,10 +394,19 @@ class MentoringOrchestrator:
                         if result_data.get("success") and result_data.get("mentee_id"):
                             with self._lock:
                                 self._mentee_ids[user_id] = result_data["mentee_id"]
+                            self._set_stage(user_id, STAGE_MATCHING)
+                            did_transition = True
                     except (json.JSONDecodeError, KeyError):
                         pass
                 elif function_name == "create_match":
                     result = _run_async(self.tools.create_match(**args))
+                    try:
+                        result_data = json.loads(result)
+                        if result_data.get("success"):
+                            self._set_stage(user_id, STAGE_COMPLETE)
+                            did_transition = True
+                    except (json.JSONDecodeError, KeyError):
+                        pass
                 elif function_name == "get_mentor_details":
                     result = _run_async(self.tools.get_mentor_details(**args))
                 else:
@@ -321,4 +418,4 @@ class MentoringOrchestrator:
                 ToolOutput(tool_call_id=tool_call.id, output=result)
             )
 
-        return tool_outputs
+        return tool_outputs, did_transition
