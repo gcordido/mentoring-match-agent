@@ -1,5 +1,7 @@
 import { useState, useRef, useEffect } from "react";
+import ReactMarkdown from "react-markdown";
 import { sendMessage, resetConversation } from "../api";
+import ThemeSwitcher from "./ThemeSwitcher";
 import "./ChatView.css";
 
 interface Message {
@@ -91,9 +93,10 @@ export default function ChatView({ userName, userEmail, onLogout }: ChatViewProp
 
   return (
     <div className="chat-container">
+      {import.meta.env.DEV && <ThemeSwitcher />}
       <header className="chat-header">
         <div className="header-left">
-          <h1>Mentoring <span className="accent">Match</span></h1>
+          <h1><img src="/favicon.png" alt="" className="header-icon" /> Mentoring Match</h1>
           <span className="user-badge">{userName}</span>
         </div>
         <div className="header-actions">
@@ -109,7 +112,13 @@ export default function ChatView({ userName, userEmail, onLogout }: ChatViewProp
       <div className="messages-area">
         {messages.map((msg, i) => (
           <div key={i} className={`message ${msg.role}`}>
-            <div className="message-bubble">{msg.content}</div>
+            <div className="message-bubble">
+              {msg.role === "assistant" ? (
+                <ReactMarkdown>{msg.content}</ReactMarkdown>
+              ) : (
+                msg.content
+              )}
+            </div>
           </div>
         ))}
         {loading && (
