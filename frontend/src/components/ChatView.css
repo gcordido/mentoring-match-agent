@@ -1,26 +1,36 @@
+/* ── Chat layout ─────────────────────────────────── */
 .chat-container {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  max-width: 800px;
+  max-width: 840px;
   margin: 0 auto;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
 }
 
-/* Header */
+/* ── Header ──────────────────────────────────────── */
 .chat-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
   padding: 12px 20px;
-  border-bottom: 1px solid #e0e0e0;
-  background: #fff;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
 }
 
 .chat-header h1 {
   margin: 0;
   font-size: 1.25rem;
-  color: #1a1a2e;
+  color: var(--color-text);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.header-icon {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
 }
 
 .header-left {
@@ -35,28 +45,29 @@
 }
 
 .user-badge {
-  background: #e8eaf6;
-  color: #3949ab;
+  background: var(--color-badge-bg);
+  color: var(--color-badge-text);
   padding: 4px 10px;
   border-radius: 12px;
   font-size: 0.8rem;
   font-weight: 500;
 }
 
-/* Messages */
+/* ── Messages ────────────────────────────────────── */
 .messages-area {
   flex: 1;
   overflow-y: auto;
-  padding: 20px;
+  padding: 24px;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  background: #f5f5f5;
+  background: var(--color-bg);
 }
 
 .message {
   display: flex;
-  max-width: 80%;
+  max-width: 75%;
+  animation: fadeIn 0.25s ease-out;
 }
 
 .message.user {
@@ -68,107 +79,100 @@
 }
 
 .message-bubble {
-  padding: 10px 16px;
-  border-radius: 16px;
-  line-height: 1.5;
-  font-size: 0.95rem;
+  padding: 12px 18px;
+  border-radius: 20px;
+  line-height: 1.6;
+  font-size: 0.92rem;
   white-space: pre-wrap;
   word-break: break-word;
 }
 
 .message.user .message-bubble {
-  background: #3949ab;
+  background: var(--color-primary);
   color: #fff;
-  border-bottom-right-radius: 4px;
+  border-bottom-right-radius: 6px;
 }
 
 .message.assistant .message-bubble {
-  background: #fff;
-  color: #1a1a2e;
-  border: 1px solid #e0e0e0;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
   border-bottom-left-radius: 4px;
   white-space: normal;
 }
 
-/* Markdown in assistant bubbles */
+/* ── Markdown inside assistant bubbles ───────────── */
 .message.assistant .message-bubble p {
   margin: 0.4em 0;
 }
-
 .message.assistant .message-bubble p:first-child {
   margin-top: 0;
 }
-
 .message.assistant .message-bubble p:last-child {
   margin-bottom: 0;
 }
-
 .message.assistant .message-bubble ul,
 .message.assistant .message-bubble ol {
   margin: 0.4em 0;
   padding-left: 1.4em;
 }
-
 .message.assistant .message-bubble li {
   margin: 0.2em 0;
 }
-
 .message.assistant .message-bubble strong {
   font-weight: 600;
 }
-
 .message.assistant .message-bubble a {
-  color: #3949ab;
+  color: var(--color-primary);
   text-decoration: underline;
 }
-
 .message.assistant .message-bubble code {
-  background: #f0f0f0;
-  padding: 1px 5px;
+  background: var(--color-border);
+  padding: 0.15em 0.4em;
   border-radius: 4px;
   font-size: 0.88em;
 }
-
 .message.assistant .message-bubble pre {
-  background: #f0f0f0;
-  padding: 8px 12px;
-  border-radius: 8px;
+  background: var(--color-border);
+  padding: 0.8em;
+  border-radius: 6px;
   overflow-x: auto;
-  margin: 0.4em 0;
 }
-
 .message.assistant .message-bubble pre code {
   background: none;
   padding: 0;
 }
-
 .message.assistant .message-bubble h1,
 .message.assistant .message-bubble h2,
 .message.assistant .message-bubble h3 {
-  margin: 0.5em 0 0.25em;
+  margin: 0.6em 0 0.3em;
   font-size: 1em;
   font-weight: 600;
 }
-
 .message.assistant .message-bubble blockquote {
   margin: 0.4em 0;
-  padding-left: 10px;
-  border-left: 3px solid #ccc;
-  color: #555;
+  padding-left: 0.8em;
+  border-left: 3px solid var(--color-border);
+  color: var(--color-text-muted);
 }
 
-/* Typing indicator */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ── Typing indicator ────────────────────────────── */
 .typing {
   display: flex;
-  gap: 4px;
-  padding: 12px 18px;
+  gap: 5px;
+  padding: 14px 20px;
 }
 
 .dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: #9e9e9e;
+  background: var(--color-secondary);
   animation: bounce 1.4s infinite ease-in-out both;
 }
 
@@ -180,20 +184,20 @@
   40% { transform: scale(1); }
 }
 
-/* Input area */
+/* ── Input area ──────────────────────────────────── */
 .input-area {
   display: flex;
   align-items: flex-end;
   gap: 8px;
   padding: 12px 20px;
-  border-top: 1px solid #e0e0e0;
-  background: #fff;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface);
 }
 
 .input-area textarea {
   flex: 1;
   resize: none;
-  border: 1px solid #e0e0e0;
+  border: 1px solid var(--color-border);
   border-radius: 12px;
   padding: 10px 14px;
   font-size: 0.95rem;
@@ -201,19 +205,21 @@
   outline: none;
   max-height: 120px;
   overflow-y: auto;
+  color: var(--color-text);
+  background: var(--color-bg);
 }
 
 .input-area textarea:focus {
-  border-color: #3949ab;
+  border-color: var(--color-primary);
 }
 
-/* Buttons */
+/* ── Buttons ─────────────────────────────────────── */
 .btn-send {
-  width: 40px;
-  height: 40px;
+  width: 42px;
+  height: 42px;
   border-radius: 50%;
   border: none;
-  background: #3949ab;
+  background: var(--color-primary);
   color: #fff;
   font-size: 1.1rem;
   cursor: pointer;
@@ -221,33 +227,61 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  transition: background 0.2s;
+}
+
+.btn-send:hover:not(:disabled) {
+  background: var(--color-primary-hover);
 }
 
 .btn-send:disabled {
-  background: #bdbdbd;
+  background: var(--border);
   cursor: not-allowed;
 }
 
 .btn-secondary {
   background: transparent;
-  border: 1px solid #e0e0e0;
+  border: 1px solid var(--color-border);
   border-radius: 8px;
-  padding: 6px 12px;
-  font-size: 0.85rem;
+  padding: 6px 14px;
+  font-size: 0.82rem;
+  font-weight: 500;
   cursor: pointer;
-  color: #555;
+  color: var(--color-text-muted);
+  transition: all 0.2s;
 }
 
 .btn-secondary:hover:not(:disabled) {
-  background: #f5f5f5;
+  border-color: var(--color-primary);
+  color: var(--color-primary);
 }
 
 .btn-secondary:disabled {
-  opacity: 0.5;
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
-/* Login page */
+/* ── Dark mode toggle ────────────────────────────── */
+.mode-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  background: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  cursor: pointer;
+  color: var(--color-text-muted);
+  transition: all 0.2s;
+}
+
+.mode-toggle:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+/* ── Login page ──────────────────────────────────── */
 .login-container {
   display: flex;
   flex-direction: column;
@@ -255,31 +289,37 @@
   justify-content: center;
   height: 100vh;
   gap: 24px;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
 }
 
 .login-container h1 {
   font-size: 2rem;
-  color: #1a1a2e;
+  color: var(--color-text);
 }
 
 .login-container p {
-  color: #666;
+  color: var(--color-text-muted);
   max-width: 400px;
   text-align: center;
+  line-height: 1.6;
+  font-size: 0.95rem;
+  margin: 0;
 }
 
 .btn-login {
-  background: #3949ab;
+  background: var(--color-primary);
   color: #fff;
   border: none;
-  border-radius: 8px;
-  padding: 12px 32px;
-  font-size: 1rem;
-  cursor: pointer;
+  border-radius: 10px;
+  padding: 13px 36px;
+  font-size: 0.95rem;
   font-weight: 500;
+  cursor: pointer;
+  transition: background 0.2s;
 }
 
 .btn-login:hover {
-  background: #303f9f;
+  background: var(--color-primary-hover);
 }
+
+

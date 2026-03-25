@@ -19,6 +19,13 @@ export function useAuth() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    // In local dev, skip SWA auth and use a mock user
+    if (import.meta.env.DEV) {
+      setUser({ id: "dev-user", name: "Dev User", email: "dev@microsoft.com" });
+      setLoading(false);
+      return;
+    }
+
     fetch("/.auth/me")
       .then((res) => res.json())
       .then((data) => {

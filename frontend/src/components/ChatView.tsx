@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import ReactMarkdown from "react-markdown";
 import { sendMessage, resetConversation } from "../api";
+import DarkModeToggle from "./DarkModeToggle";
 import "./ChatView.css";
 
 interface Message {
@@ -94,10 +95,11 @@ export default function ChatView({ userName, userEmail, onLogout }: ChatViewProp
     <div className="chat-container">
       <header className="chat-header">
         <div className="header-left">
-          <h1>🎓 Mentoring Match</h1>
+          <h1><img src="/favicon.png" alt="" className="header-icon" /> Mentoring Match</h1>
           <span className="user-badge">{userName}</span>
         </div>
         <div className="header-actions">
+          <DarkModeToggle />
           <button className="btn-secondary" onClick={handleReset} disabled={loading}>
             ↻ Restart
           </button>

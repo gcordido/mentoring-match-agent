@@ -6,7 +6,7 @@ export default function App() {
   const { isAuthenticated, loading, getUserInfo, logout } = useAuth();
 
   if (loading) {
-    return <div className="login-container"><p>Loading…</p></div>;
+    return <div className="login-container"><p style={{ color: "var(--text-muted)" }}>Loading…</p></div>;
   }
 
   if (!isAuthenticated) {
