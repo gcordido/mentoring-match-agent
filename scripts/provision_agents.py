@@ -31,13 +31,10 @@ load_dotenv()
 from azure.identity import ClientSecretCredential, DefaultAzureCredential
 from azure.ai.agents import AgentsClient
 from azure.ai.agents.models import (
-    ConnectedAgentDetails,
-    ConnectedAgentToolDefinition,
     FunctionToolDefinition,
 )
 
 from foundry_agents.prompts import (
-    ORCHESTRATOR_PROMPT,
     INTAKE_AGENT_PROMPT,
     PROFILE_BUILDER_PROMPT,
     MATCHING_AGENT_PROMPT,
@@ -50,7 +47,6 @@ AGENT_NAMES = {
     "intake": "intake_agent",
     "profile_builder": "profile_builder",
     "matching": "matching_agent",
-    "orchestrator": "mentoring_orchestrator",
 }
 
 MODEL = "gpt-5.2"
@@ -102,7 +98,7 @@ def to_function_tools(tool_dicts: list[dict]) -> list[FunctionToolDefinition]:
 
 
 def create_agents(client: AgentsClient) -> dict[str, object]:
-    """Create all 4 agents. Returns {name: Agent}."""
+    """Create all 3 agents. Returns {name: Agent}."""
     agents = {}
 
     # 1. Intake Agent (no tools)
@@ -138,38 +134,6 @@ def create_agents(client: AgentsClient) -> dict[str, object]:
     )
     print(f"  Created: {AGENT_NAMES['matching']} ({agents['matching'].id})")
 
-    # 4. Orchestrator with connected agents
-    connected_tools = [
-        ConnectedAgentToolDefinition(
-            connected_agent=ConnectedAgentDetails(
-                id=agents["intake"].id,
-                name=AGENT_NAMES["intake"],
-                description="Welcomes new mentees and collects consent for the mentoring program.",
-            ),
-        ),
-        ConnectedAgentToolDefinition(
-            connected_agent=ConnectedAgentDetails(
-                id=agents["profile_builder"].id,
-                name=AGENT_NAMES["profile_builder"],
-                description="Gathers mentee information through conversation and saves their profile.",
-            ),
-        ),
-        ConnectedAgentToolDefinition(
-            connected_agent=ConnectedAgentDetails(
-                id=agents["matching"].id,
-                name=AGENT_NAMES["matching"],
-                description="Analyzes mentee profile and finds the best mentor match from available mentors.",
-            ),
-        ),
-    ]
-    agents["orchestrator"] = client.create_agent(
-        model=MODEL,
-        name=AGENT_NAMES["orchestrator"],
-        instructions=ORCHESTRATOR_PROMPT,
-        tools=connected_tools,
-    )
-    print(f"  Created: {AGENT_NAMES['orchestrator']} ({agents['orchestrator'].id})")
-
     return agents
 
 
@@ -197,7 +161,7 @@ def cmd_list(client: AgentsClient):
     if missing:
         print(f"\nMissing agents: {', '.join(missing)}")
     else:
-        print("\nAll 4 agents present ✓")
+        print("\nAll 3 agents present ✓")
 
 
 def cmd_create(client: AgentsClient):
@@ -207,7 +171,7 @@ def cmd_create(client: AgentsClient):
     existing_names = set(existing.keys())
 
     if all_names == existing_names:
-        print("All 4 agents already exist:")
+        print("All 3 agents already exist:")
         for name, agent in existing.items():
             print(f"  {name}: {agent.id}")
         print("\nUse --recreate to delete and recreate them.")
