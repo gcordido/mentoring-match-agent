@@ -12,9 +12,9 @@
   --hola-green-light: #ecf8ed;
   --hola-purple-light: #f0edf7;
 
-  /* Theme slots — swapped by theme switcher */
-  --color-primary: var(--hola-orange);
-  --color-primary-hover: #e5521a;
+  /* Theme slots — purple primary */
+  --color-primary: var(--hola-purple);
+  --color-primary-hover: #5a489a;
   --color-secondary: var(--hola-blue);
   --color-accent: var(--hola-green);
   --color-text: var(--hola-gray);
@@ -22,44 +22,11 @@
   --color-bg: #fafafa;
   --color-surface: #ffffff;
   --color-border: #e4e4e4;
-  --color-badge-bg: var(--hola-orange-light);
-  --color-badge-text: var(--hola-orange);
+  --color-badge-bg: var(--hola-purple-light);
+  --color-badge-text: var(--hola-purple);
 
   margin: 0;
   padding: 0;
-}
-
-/* ── Theme A: Orange primary (default) ─────────── */
-/* Already applied above */
-
-/* ── Theme B: Blue primary ─────────────────────── */
-:root[data-theme="blue"] {
-  --color-primary: var(--hola-blue);
-  --color-primary-hover: #007ab8;
-  --color-secondary: var(--hola-orange);
-  --color-accent: var(--hola-green);
-  --color-badge-bg: var(--hola-blue-light);
-  --color-badge-text: var(--hola-blue);
-}
-
-/* ── Theme C: Green primary ────────────────────── */
-:root[data-theme="green"] {
-  --color-primary: var(--hola-green);
-  --color-primary-hover: #247a2b;
-  --color-secondary: var(--hola-orange);
-  --color-accent: var(--hola-blue);
-  --color-badge-bg: var(--hola-green-light);
-  --color-badge-text: var(--hola-green);
-}
-
-/* ── Theme D: Purple primary ───────────────────── */
-:root[data-theme="purple"] {
-  --color-primary: var(--hola-purple);
-  --color-primary-hover: #5a489a;
-  --color-secondary: var(--hola-orange);
-  --color-accent: var(--hola-blue);
-  --color-badge-bg: var(--hola-purple-light);
-  --color-badge-text: var(--hola-purple);
 }
 
 /* ── Dark mode ─────────────────────────────────── */
@@ -69,6 +36,17 @@
   --color-text: #e4e4e6;
   --color-text-muted: #8a8a8f;
   --color-border: #3a3a40;
+}
+
+/* System dark mode preference (applied before JS hydrates) */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-mode="light"]) {
+    --color-bg: #1a1a1e;
+    --color-surface: #26262b;
+    --color-text: #e4e4e6;
+    --color-text-muted: #8a8a8f;
+    --color-border: #3a3a40;
+  }
 }
 
 *,
