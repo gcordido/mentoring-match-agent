@@ -1,4 +1,6 @@
 import { useAuth } from "../auth";
+import DarkModeToggle from "./DarkModeToggle";
+import maracasImg from "../assets/maracas_3d.png";
 import "./ChatView.css";
 
 export default function LoginPage() {
@@ -6,7 +8,11 @@ export default function LoginPage() {
 
   return (
     <div className="login-container">
+      <div className="login-dark-toggle">
+        <DarkModeToggle />
+      </div>
       <div className="login-brand">
+        <img src={maracasImg} alt="Maracas" className="login-logo" />
         <h1>
           Mentoring <span className="accent">Match</span>
         </h1>
@@ -20,8 +26,8 @@ export default function LoginPage() {
         Sign in with Microsoft
       </button>
       <div className="login-footer">
-        Powered by <span className="hola-tag">HOLA</span> · Hispanic and Latinx
-        Organization of Leaders in Action
+        Powered by <span className="hola-tag">SOMOS</span> · Early in Career
+        chapter for HOLA
       </div>
     </div>
   );
