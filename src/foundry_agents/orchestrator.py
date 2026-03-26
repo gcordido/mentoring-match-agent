@@ -30,6 +30,15 @@ from .tools import MentorTools
 # Max seconds to wait for a single tool call (DB query, API call, etc.)
 TOOL_CALL_TIMEOUT = 30
 
+# Fast-path consent keywords (checked before LLM call)
+_CONSENT_KEYWORDS = {
+    "yes", "yeah", "yep", "sure", "ok", "okay", "y", "yea",
+    "absolutely", "definitely", "of course", "let's go", "lets go",
+    "go ahead", "i agree", "sounds good", "si", "please", "ready",
+    "let's do it", "lets do it", "i consent", "for sure", "why not",
+    "i'm down", "im down", "bet", "down", "totally",
+}
+
 # Conversation stages
 STAGE_INTAKE = "intake"
 STAGE_PROFILE = "profile"
@@ -189,6 +198,48 @@ class MentoringOrchestrator:
             self._user_stages.pop(user_id, None)
             self._mentee_ids.pop(user_id, None)
 
+    def _classify_consent(self, message: str) -> str:
+        """Classify whether a message is consent. Returns 'yes' or 'no'.
+
+        Uses a fast-path keyword check first, then falls back to an LLM call
+        for ambiguous responses like 'for sure', 'I'm game', etc.
+        """
+        normalized = message.lower().strip().rstrip("!.,?")
+        if normalized in _CONSENT_KEYWORDS:
+            return "yes"
+
+        # LLM classification for natural language consent
+        try:
+            from openai import AzureOpenAI
+
+            oai = AzureOpenAI(
+                azure_endpoint=os.getenv("AZURE_OPENAI_ENDPOINT", ""),
+                api_key=os.getenv("AZURE_OPENAI_API_KEY", ""),
+                api_version="2024-12-01-preview",
+            )
+            completion = oai.chat.completions.create(
+                model=os.getenv("AZURE_OPENAI_DEPLOYMENT_NAME", "gpt-5.2"),
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are a consent classifier. The user was asked: "
+                            '"Can I ask you a few questions to find your perfect match?" '
+                            "Classify the user's reply as YES (they agree/consent) "
+                            "or NO (they decline, are unsure, or said something unrelated). "
+                            "Respond with exactly one word: YES or NO."
+                        ),
+                    },
+                    {"role": "user", "content": message},
+                ],
+                max_tokens=1,
+                temperature=0,
+            )
+            answer = (completion.choices[0].message.content or "").strip().upper()
+            return "yes" if answer == "YES" else "no"
+        except Exception:
+            return "no"  # Default to declining on error
+
     # ------------------------------------------------------------------
     # Message processing
     # ------------------------------------------------------------------
@@ -287,7 +338,7 @@ class MentoringOrchestrator:
                 "If you need to start over, click the Restart button."
             )
 
-        # Handle intake stage with simple consent check (no AI call needed)
+        # Handle intake stage — static welcome + consent classification
         if stage == STAGE_INTAKE:
             if not message:
                 # Static welcome — instant, no AI call
@@ -299,14 +350,8 @@ class MentoringOrchestrator:
                     "Can I ask you a few questions to find your perfect match?"
                 )
             else:
-                # Check for consent
-                consent_words = {
-                    "yes", "yeah", "yep", "sure", "ok", "okay", "y", "yea",
-                    "absolutely", "definitely", "of course", "let's go",
-                    "lets go", "go ahead", "i agree", "sounds good", "si",
-                    "please", "ready", "let's do it", "lets do it", "i consent",
-                }
-                if message.lower().strip().rstrip("!.,") in consent_words:
+                consent = self._classify_consent(message)
+                if consent == "yes":
                     self._set_stage(user_id, STAGE_PROFILE)
                     response = "Thanks for agreeing! 🎉"
 
@@ -324,8 +369,8 @@ class MentoringOrchestrator:
                     return response
                 else:
                     return (
-                        "No worries! If you change your mind, just say **yes** and "
-                        "we'll get started. 😊"
+                        "No worries! If you change your mind, just let me know "
+                        "and we'll get started. 😊"
                     )
 
         agent = self._get_agent_for_stage(stage)
