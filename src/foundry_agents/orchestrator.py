@@ -250,10 +250,23 @@ class MentoringOrchestrator:
         # Build context prefix
         context_prefix = ""
         if not message:
-            context_prefix = (
-                f"[Context: user_name={user_name}, user_email={user_email}]\n"
-            )
-            message = "Hello, I'd like to join the mentoring program."
+            if stage == STAGE_MATCHING:
+                # Returning user with profile but no match — trigger matching
+                with self._lock:
+                    mentee_id = self._mentee_ids.get(user_id)
+                if mentee_id:
+                    context_prefix = f"[Context: mentee_id={mentee_id}]\n"
+                    message = "Please find me the best mentor match."
+                else:
+                    context_prefix = (
+                        f"[Context: user_name={user_name}, user_email={user_email}]\n"
+                    )
+                    message = "Hello, I'd like to join the mentoring program."
+            else:
+                context_prefix = (
+                    f"[Context: user_name={user_name}, user_email={user_email}]\n"
+                )
+                message = "Hello, I'd like to join the mentoring program."
         elif stage == STAGE_MATCHING:
             with self._lock:
                 mentee_id = self._mentee_ids.get(user_id)
