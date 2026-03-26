@@ -287,6 +287,47 @@ class MentoringOrchestrator:
                 "If you need to start over, click the Restart button."
             )
 
+        # Handle intake stage with simple consent check (no AI call needed)
+        if stage == STAGE_INTAKE:
+            if not message:
+                # Static welcome — instant, no AI call
+                first_name = user_name.split()[0] if user_name else "there"
+                return (
+                    f"Hey {first_name}! 👋 Welcome to the HOLA/SOMOS Mentoring Program.\n\n"
+                    "We'll match you with a mentor based on your interests, hobbies, "
+                    "and goals — not just work stuff.\n\n"
+                    "Can I ask you a few questions to find your perfect match?"
+                )
+            else:
+                # Check for consent
+                consent_words = {
+                    "yes", "yeah", "yep", "sure", "ok", "okay", "y", "yea",
+                    "absolutely", "definitely", "of course", "let's go",
+                    "lets go", "go ahead", "i agree", "sounds good", "si",
+                    "please", "ready", "let's do it", "lets do it", "i consent",
+                }
+                if message.lower().strip().rstrip("!.,") in consent_words:
+                    self._set_stage(user_id, STAGE_PROFILE)
+                    response = "Thanks for agreeing! 🎉"
+
+                    # Auto-start profile builder
+                    try:
+                        profile_response = self._send_to_agent(
+                            user_id, user_name, user_email, STAGE_PROFILE,
+                            f"[Context: user_name={user_name}, user_email={user_email}]\n"
+                            "The intern has consented. Please start gathering their profile.",
+                        )
+                        if profile_response:
+                            response = response + "\n\n" + profile_response
+                    except Exception:
+                        pass
+                    return response
+                else:
+                    return (
+                        "No worries! If you change your mind, just say **yes** and "
+                        "we'll get started. 😊"
+                    )
+
         agent = self._get_agent_for_stage(stage)
         thread = self._get_or_create_thread(user_id, stage)
 
@@ -294,7 +335,6 @@ class MentoringOrchestrator:
         context_prefix = ""
         if not message:
             if stage == STAGE_MATCHING:
-                # Returning user with profile but no match — trigger matching
                 with self._lock:
                     mentee_id = self._mentee_ids.get(user_id)
                 if mentee_id:
@@ -373,25 +413,6 @@ class MentoringOrchestrator:
             thread_id=thread.id, role="assistant"
         )
         response = last.text.value if last else ""
-
-        # Check for consent marker (intake → profile transition)
-        if stage == STAGE_INTAKE and not transition_triggered:
-            if _CONSENT_MARKER in response:
-                # Discard intake agent's response — use a clean transition
-                self._set_stage(user_id, STAGE_PROFILE)
-                response = "Thanks for agreeing! 🎉"
-
-                # Auto-start profile builder so user doesn't need to send another message
-                try:
-                    profile_response = self._send_to_agent(
-                        user_id, user_name, user_email, STAGE_PROFILE,
-                        f"[Context: user_name={user_name}, user_email={user_email}]\n"
-                        "The intern has consented. Please start gathering their profile.",
-                    )
-                    if profile_response:
-                        response = response + "\n\n" + profile_response
-                except Exception:
-                    pass  # Profile builder will start on next user message
 
         if not response:
             return "I'm sorry, I didn't get a response. Please try again."
