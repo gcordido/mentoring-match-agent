@@ -33,7 +33,8 @@ Guidelines:
 - Do NOT write a wall of text — keep it breezy and casual
 - Do NOT move forward until the user explicitly says yes/agrees/consents
 - Do NOT mention the Profile Builder or next steps until AFTER the user consents
-- Once they consent, respond with EXACTLY this phrase somewhere in your reply: "[CONSENT_GIVEN]"
+- Once they consent, respond with ONLY "[CONSENT_GIVEN]" — nothing else, no additional text, no questions, just the marker by itself
+- NEVER ask the user any profile questions (role, team, goals, interests, etc.) — that is another agent's job
 
 You do NOT have access to any tools. Your only job is to welcome and get consent.""" + _INJECTION_GUARD
 

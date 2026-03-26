@@ -377,13 +377,9 @@ class MentoringOrchestrator:
         # Check for consent marker (intake → profile transition)
         if stage == STAGE_INTAKE and not transition_triggered:
             if _CONSENT_MARKER in response:
-                response = response.replace(_CONSENT_MARKER, "").strip()
+                # Discard intake agent's response — use a clean transition
                 self._set_stage(user_id, STAGE_PROFILE)
-                if not response:
-                    response = (
-                        "Great, thanks for agreeing! 🎉\n\n"
-                        "Let's get to know you a bit so I can find your perfect mentor match."
-                    )
+                response = "Thanks for agreeing! 🎉"
 
                 # Auto-start profile builder so user doesn't need to send another message
                 try:
