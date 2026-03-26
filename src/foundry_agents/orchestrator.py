@@ -374,6 +374,8 @@ class MentoringOrchestrator:
                     result = json.dumps({"error": f"Unknown tool: {function_name}"})
             except (TimeoutError, concurrent.futures.TimeoutError):
                 result = json.dumps({"error": f"Tool '{function_name}' timed out"})
+            except Exception as exc:
+                result = json.dumps({"error": f"Tool '{function_name}' failed: {str(exc)}"})
 
             tool_outputs.append(
                 ToolOutput(tool_call_id=tool_call.id, output=result)
