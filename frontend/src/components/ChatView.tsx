@@ -65,9 +65,15 @@ export default function ChatView({ userName, userEmail, onLogout }: ChatViewProp
       ]);
     } finally {
       setLoading(false);
-      inputRef.current?.focus();
     }
   };
+
+  // Re-focus textarea whenever loading completes
+  useEffect(() => {
+    if (!loading) {
+      inputRef.current?.focus();
+    }
+  }, [loading]);
 
   const handleReset = async () => {
     setLoading(true);

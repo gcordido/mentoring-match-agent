@@ -193,6 +193,49 @@ class MentoringOrchestrator:
     # Message processing
     # ------------------------------------------------------------------
 
+    def _send_to_agent(
+        self, user_id: str, user_name: str, user_email: str,
+        stage: str, content: str,
+    ) -> str:
+        """Send a message to a stage's agent and return its response."""
+        agent = self._get_agent_for_stage(stage)
+        thread = self._get_or_create_thread(user_id, stage)
+
+        self.client.messages.create(
+            thread_id=thread.id, role="user", content=content,
+        )
+        run = self.client.runs.create(
+            thread_id=thread.id, agent_id=agent.id,
+        )
+
+        timeout_seconds = 90
+        start_time = time.monotonic()
+        while run.status in ("queued", "in_progress", "requires_action"):
+            if time.monotonic() - start_time > timeout_seconds:
+                try:
+                    self.client.runs.cancel(thread_id=thread.id, run_id=run.id)
+                except Exception:
+                    pass
+                return ""
+
+            if run.status == "requires_action":
+                tool_outputs, _ = self._handle_tool_calls(run, user_id, stage)
+                run = self.client.runs.submit_tool_outputs(
+                    thread_id=thread.id, run_id=run.id,
+                    tool_outputs=tool_outputs,
+                )
+            else:
+                time.sleep(0.5)
+                run = self.client.runs.get(thread_id=thread.id, run_id=run.id)
+
+        if run.status == "failed":
+            return ""
+
+        last = self.client.messages.get_last_message_text_by_role(
+            thread_id=thread.id, role="assistant"
+        )
+        return last.text.value if last else ""
+
     def process_message(
         self,
         user_id: str,
@@ -341,6 +384,18 @@ class MentoringOrchestrator:
                         "Great, thanks for agreeing! 🎉\n\n"
                         "Let's get to know you a bit so I can find your perfect mentor match."
                     )
+
+                # Auto-start profile builder so user doesn't need to send another message
+                try:
+                    profile_response = self._send_to_agent(
+                        user_id, user_name, user_email, STAGE_PROFILE,
+                        f"[Context: user_name={user_name}, user_email={user_email}]\n"
+                        "The intern has consented. Please start gathering their profile.",
+                    )
+                    if profile_response:
+                        response = response + "\n\n" + profile_response
+                except Exception:
+                    pass  # Profile builder will start on next user message
 
         if not response:
             return "I'm sorry, I didn't get a response. Please try again."
