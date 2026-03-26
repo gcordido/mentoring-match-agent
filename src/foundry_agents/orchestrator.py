@@ -331,14 +331,19 @@ class MentoringOrchestrator:
         )
         response = last.text.value if last else ""
 
-        if not response:
-            return "I'm sorry, I didn't get a response. Please try again."
-
         # Check for consent marker (intake → profile transition)
         if stage == STAGE_INTAKE and not transition_triggered:
             if _CONSENT_MARKER in response:
                 response = response.replace(_CONSENT_MARKER, "").strip()
                 self._set_stage(user_id, STAGE_PROFILE)
+                if not response:
+                    response = (
+                        "Great, thanks for agreeing! 🎉\n\n"
+                        "Let's get to know you a bit so I can find your perfect mentor match."
+                    )
+
+        if not response:
+            return "I'm sorry, I didn't get a response. Please try again."
 
         return response
 
