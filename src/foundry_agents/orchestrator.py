@@ -204,6 +204,38 @@ class MentoringOrchestrator:
         if not self.intake_agent:
             self.setup_agents()
 
+        # Check database for existing match (survives restarts/redeployments)
+        if user_email:
+            try:
+                existing_mentee = _run_async(
+                    self.tools.repository.get_mentee_by_email(user_email)
+                )
+                if existing_mentee:
+                    if existing_mentee.matched_mentor_id:
+                        # Already matched — short-circuit
+                        self._set_stage(user_id, STAGE_COMPLETE)
+                        try:
+                            mentor = _run_async(
+                                self.tools.repository.get_mentor(
+                                    existing_mentee.matched_mentor_id
+                                )
+                            )
+                            mentor_info = f"**{mentor.name}** ({mentor.team})" if mentor else "your assigned mentor"
+                        except Exception:
+                            mentor_info = "your assigned mentor"
+                        return (
+                            "You've already been matched with a mentor! 🎉\n\n"
+                            f"**Your mentor:** {mentor_info}\n\n"
+                            "If you have questions, reach out to the program coordinators."
+                        )
+                    else:
+                        # Profile exists but not matched — resume at matching stage
+                        with self._lock:
+                            self._mentee_ids[user_id] = existing_mentee.id
+                        self._set_stage(user_id, STAGE_MATCHING)
+            except Exception:
+                pass  # DB unreachable — fall through to normal flow
+
         stage = self._get_stage(user_id)
 
         if stage == STAGE_COMPLETE:

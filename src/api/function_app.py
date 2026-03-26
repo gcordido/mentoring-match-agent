@@ -107,7 +107,8 @@ def chat(req: func.HttpRequest) -> func.HttpResponse:
         return auth_error
 
     user_name = body.get("userName", "User")
-    user_email = body.get("userEmail", "")
+    auth_email = _get_user_email_from_principal(req)
+    user_email = auth_email or body.get("userEmail", "")
     message = body.get("message", "")
 
     if len(message) > MAX_MESSAGE_LENGTH:
@@ -161,7 +162,8 @@ def reset(req: func.HttpRequest) -> func.HttpResponse:
         body = {}
 
     user_name = body.get("userName", "User")
-    user_email = body.get("userEmail", "")
+    auth_email = _get_user_email_from_principal(req)
+    user_email = auth_email or body.get("userEmail", "")
 
     try:
         orchestrator = _load_orchestrator()
