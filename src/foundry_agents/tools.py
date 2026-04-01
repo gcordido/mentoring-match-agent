@@ -99,6 +99,29 @@ class MentorTools:
         """
         from datetime import datetime
 
+        # Check if mentee already exists by email
+        existing = await self.repository.get_mentee_by_email(email)
+        if existing:
+            existing.name = name
+            existing.location = location
+            existing.open_to_in_person = open_to_in_person
+            existing.business_function = business_function
+            existing.education_level = education_level
+            existing.team = team
+            existing.hobbies = hobbies
+            existing.mentoring_areas = mentoring_areas
+            existing.erg_affiliation = erg_affiliation
+            existing.interesting_fact = interesting_fact
+            existing.profile_completed_at = datetime.utcnow()
+
+            await self.repository.update_mentee(existing)
+
+            return json.dumps({
+                "success": True,
+                "mentee_id": existing.id,
+                "message": f"Profile updated for {name}",
+            }, default=_json_default)
+
         mentee = MenteeProfile(
             name=name,
             email=email,
@@ -141,6 +164,19 @@ class MentorTools:
         Returns:
             JSON string with match confirmation and details.
         """
+        # Check if mentee already has a match
+        existing_match = await self.repository.get_match_by_mentee(mentee_id)
+        if existing_match:
+            return json.dumps({
+                "success": True,
+                "match_id": existing_match.id,
+                "mentee_id": mentee_id,
+                "mentor_id": existing_match.mentor_id,
+                "confidence_score": existing_match.confidence_score,
+                "message": "A match already exists for this mentee",
+                "already_matched": True,
+            }, default=_json_default)
+
         match = Match(
             mentee_id=mentee_id,
             mentor_id=mentor_id,

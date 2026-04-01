@@ -30,6 +30,15 @@ from .tools import MentorTools
 # Max seconds to wait for a single tool call (DB query, API call, etc.)
 TOOL_CALL_TIMEOUT = 30
 
+# Fast-path consent keywords (checked before LLM call)
+_CONSENT_KEYWORDS = {
+    "yes", "yeah", "yep", "sure", "ok", "okay", "y", "yea",
+    "absolutely", "definitely", "of course", "let's go", "lets go",
+    "go ahead", "i agree", "sounds good", "si", "please", "ready",
+    "let's do it", "lets do it", "i consent", "for sure", "why not",
+    "i'm down", "im down", "bet", "down", "totally",
+}
+
 # Conversation stages
 STAGE_INTAKE = "intake"
 STAGE_PROFILE = "profile"
@@ -189,9 +198,94 @@ class MentoringOrchestrator:
             self._user_stages.pop(user_id, None)
             self._mentee_ids.pop(user_id, None)
 
+    def _classify_consent(self, message: str) -> str:
+        """Classify whether a message is consent. Returns 'yes' or 'no'.
+
+        Uses a fast-path keyword check first, then falls back to an LLM call
+        for ambiguous responses like 'for sure', 'I'm game', etc.
+        """
+        normalized = message.lower().strip().rstrip("!.,?")
+        if normalized in _CONSENT_KEYWORDS:
+            return "yes"
+
+        # LLM classification for natural language consent
+        try:
+            from openai import AzureOpenAI
+
+            oai = AzureOpenAI(
+                azure_endpoint=os.getenv("AZURE_OPENAI_ENDPOINT", ""),
+                api_key=os.getenv("AZURE_OPENAI_API_KEY", ""),
+                api_version="2024-12-01-preview",
+            )
+            completion = oai.chat.completions.create(
+                model=os.getenv("AZURE_OPENAI_DEPLOYMENT_NAME", "gpt-5.2"),
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are a consent classifier. The user was asked: "
+                            '"Can I ask you a few questions to find your perfect match?" '
+                            "Classify the user's reply as YES (they agree/consent) "
+                            "or NO (they decline, are unsure, or said something unrelated). "
+                            "Respond with exactly one word: YES or NO."
+                        ),
+                    },
+                    {"role": "user", "content": message},
+                ],
+                max_tokens=1,
+                temperature=0,
+            )
+            answer = (completion.choices[0].message.content or "").strip().upper()
+            return "yes" if answer == "YES" else "no"
+        except Exception:
+            return "no"  # Default to declining on error
+
     # ------------------------------------------------------------------
     # Message processing
     # ------------------------------------------------------------------
+
+    def _send_to_agent(
+        self, user_id: str, user_name: str, user_email: str,
+        stage: str, content: str,
+    ) -> str:
+        """Send a message to a stage's agent and return its response."""
+        agent = self._get_agent_for_stage(stage)
+        thread = self._get_or_create_thread(user_id, stage)
+
+        self.client.messages.create(
+            thread_id=thread.id, role="user", content=content,
+        )
+        run = self.client.runs.create(
+            thread_id=thread.id, agent_id=agent.id,
+        )
+
+        timeout_seconds = 90
+        start_time = time.monotonic()
+        while run.status in ("queued", "in_progress", "requires_action"):
+            if time.monotonic() - start_time > timeout_seconds:
+                try:
+                    self.client.runs.cancel(thread_id=thread.id, run_id=run.id)
+                except Exception:
+                    pass
+                return ""
+
+            if run.status == "requires_action":
+                tool_outputs, _ = self._handle_tool_calls(run, user_id, stage)
+                run = self.client.runs.submit_tool_outputs(
+                    thread_id=thread.id, run_id=run.id,
+                    tool_outputs=tool_outputs,
+                )
+            else:
+                time.sleep(0.5)
+                run = self.client.runs.get(thread_id=thread.id, run_id=run.id)
+
+        if run.status == "failed":
+            return ""
+
+        last = self.client.messages.get_last_message_text_by_role(
+            thread_id=thread.id, role="assistant"
+        )
+        return last.text.value if last else ""
 
     def process_message(
         self,
@@ -204,6 +298,38 @@ class MentoringOrchestrator:
         if not self.intake_agent:
             self.setup_agents()
 
+        # Check database for existing match (survives restarts/redeployments)
+        if user_email:
+            try:
+                existing_mentee = _run_async(
+                    self.tools.repository.get_mentee_by_email(user_email)
+                )
+                if existing_mentee:
+                    if existing_mentee.matched_mentor_id:
+                        # Already matched — short-circuit
+                        self._set_stage(user_id, STAGE_COMPLETE)
+                        try:
+                            mentor = _run_async(
+                                self.tools.repository.get_mentor(
+                                    existing_mentee.matched_mentor_id
+                                )
+                            )
+                            mentor_info = f"**{mentor.name}** ({mentor.team})" if mentor else "your assigned mentor"
+                        except Exception:
+                            mentor_info = "your assigned mentor"
+                        return (
+                            "You've already been matched with a mentor! 🎉\n\n"
+                            f"**Your mentor:** {mentor_info}\n\n"
+                            "If you have questions, reach out to the program coordinators."
+                        )
+                    else:
+                        # Profile exists but not matched — resume at matching stage
+                        with self._lock:
+                            self._mentee_ids[user_id] = existing_mentee.id
+                        self._set_stage(user_id, STAGE_MATCHING)
+            except Exception:
+                pass  # DB unreachable — fall through to normal flow
+
         stage = self._get_stage(user_id)
 
         if stage == STAGE_COMPLETE:
@@ -212,16 +338,63 @@ class MentoringOrchestrator:
                 "If you need to start over, click the Restart button."
             )
 
+        # Handle intake stage — static welcome + consent classification
+        if stage == STAGE_INTAKE:
+            if not message:
+                # Static welcome — instant, no AI call
+                first_name = user_name.split()[0] if user_name else "there"
+                return (
+                    f"Hey {first_name}! 👋 Welcome to the HOLA/SOMOS Mentoring Program.\n\n"
+                    "We'll match you with a mentor based on your interests, hobbies, "
+                    "and goals — not just work stuff.\n\n"
+                    "Can I ask you a few questions to find your perfect match?"
+                )
+            else:
+                consent = self._classify_consent(message)
+                if consent == "yes":
+                    self._set_stage(user_id, STAGE_PROFILE)
+                    response = "Thanks for agreeing! 🎉"
+
+                    # Auto-start profile builder
+                    try:
+                        profile_response = self._send_to_agent(
+                            user_id, user_name, user_email, STAGE_PROFILE,
+                            f"[Context: user_name={user_name}, user_email={user_email}]\n"
+                            "The intern has consented. Please start gathering their profile.",
+                        )
+                        if profile_response:
+                            response = response + "\n\n" + profile_response
+                    except Exception:
+                        pass
+                    return response
+                else:
+                    return (
+                        "No worries! If you change your mind, just let me know "
+                        "and we'll get started. 😊"
+                    )
+
         agent = self._get_agent_for_stage(stage)
         thread = self._get_or_create_thread(user_id, stage)
 
         # Build context prefix
         context_prefix = ""
         if not message:
-            context_prefix = (
-                f"[Context: user_name={user_name}, user_email={user_email}]\n"
-            )
-            message = "Hello, I'd like to join the mentoring program."
+            if stage == STAGE_MATCHING:
+                with self._lock:
+                    mentee_id = self._mentee_ids.get(user_id)
+                if mentee_id:
+                    context_prefix = f"[Context: mentee_id={mentee_id}]\n"
+                    message = "Please find me the best mentor match."
+                else:
+                    context_prefix = (
+                        f"[Context: user_name={user_name}, user_email={user_email}]\n"
+                    )
+                    message = "Hello, I'd like to join the mentoring program."
+            else:
+                context_prefix = (
+                    f"[Context: user_name={user_name}, user_email={user_email}]\n"
+                )
+                message = "Hello, I'd like to join the mentoring program."
         elif stage == STAGE_MATCHING:
             with self._lock:
                 mentee_id = self._mentee_ids.get(user_id)
@@ -289,12 +462,6 @@ class MentoringOrchestrator:
         if not response:
             return "I'm sorry, I didn't get a response. Please try again."
 
-        # Check for consent marker (intake → profile transition)
-        if stage == STAGE_INTAKE and not transition_triggered:
-            if _CONSENT_MARKER in response:
-                response = response.replace(_CONSENT_MARKER, "").strip()
-                self._set_stage(user_id, STAGE_PROFILE)
-
         return response
 
     # ------------------------------------------------------------------
@@ -342,6 +509,8 @@ class MentoringOrchestrator:
                     result = json.dumps({"error": f"Unknown tool: {function_name}"})
             except (TimeoutError, concurrent.futures.TimeoutError):
                 result = json.dumps({"error": f"Tool '{function_name}' timed out"})
+            except Exception as exc:
+                result = json.dumps({"error": f"Tool '{function_name}' failed: {str(exc)}"})
 
             tool_outputs.append(
                 ToolOutput(tool_call_id=tool_call.id, output=result)
