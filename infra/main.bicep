@@ -21,9 +21,6 @@ param cosmosDbAccountName string = ''
 @description('Name of the Static Web App')
 param staticWebAppName string = ''
 
-@description('Azure AI Foundry project connection string')
-param aiProjectConnectionString string = ''
-
 var abbrs = loadJsonContent('./abbreviations.json')
 var resourceToken = toLower(uniqueString(subscription().id, environmentName, location))
 var tags = { 'azd-env-name': environmentName }
@@ -57,6 +54,20 @@ module cosmosDb './modules/cosmosdb.bicep' = {
   }
 }
 
+// Azure AI Foundry Hub + Project
+module aiFoundry './modules/aifoundry.bicep' = {
+  name: 'aifoundry'
+  scope: rg
+  params: {
+    name: 'mentoring-match-hub'
+    projectName: 'mentoring-match-project'
+    location: location
+    tags: tags
+    openAiResourceId: openAi.outputs.resourceId
+    openAiEndpoint: openAi.outputs.endpoint
+  }
+}
+
 // Static Web App (frontend + managed API)
 module staticWebApp './modules/staticwebapp.bicep' = {
   name: 'staticwebapp'
@@ -67,7 +78,20 @@ module staticWebApp './modules/staticwebapp.bicep' = {
     tags: tags
     openAiEndpoint: openAi.outputs.endpoint
     cosmosEndpoint: cosmosDb.outputs.endpoint
-    aiProjectConnectionString: aiProjectConnectionString
+    aiProjectConnectionString: aiFoundry.outputs.connectionString
+  }
+}
+
+// RBAC role assignments for SWA managed identity
+module rbac './modules/rbac.bicep' = {
+  name: 'rbac'
+  scope: rg
+  params: {
+    principalId: staticWebApp.outputs.principalId
+    cosmosDbAccountName: cosmosDb.outputs.name
+    openAiAccountName: openAi.outputs.name
+    aiHubName: aiFoundry.outputs.hubName
+    aiProjectName: aiFoundry.outputs.projectName
   }
 }
 
@@ -79,3 +103,6 @@ output AZURE_OPENAI_ENDPOINT string = openAi.outputs.endpoint
 output COSMOS_ENDPOINT string = cosmosDb.outputs.endpoint
 output STATIC_WEB_APP_NAME string = staticWebApp.outputs.name
 output STATIC_WEB_APP_ENDPOINT string = staticWebApp.outputs.endpoint
+output AI_FOUNDRY_HUB string = aiFoundry.outputs.hubName
+output AI_FOUNDRY_PROJECT string = aiFoundry.outputs.projectName
+output AI_PROJECT_CONNECTION_STRING string = aiFoundry.outputs.connectionString

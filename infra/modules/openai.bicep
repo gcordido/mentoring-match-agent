@@ -39,3 +39,4 @@ resource gpt51Deployment 'Microsoft.CognitiveServices/accounts/deployments@2023-
 
 output endpoint string = openAi.properties.endpoint
 output name string = openAi.name
+output resourceId string = openAi.id

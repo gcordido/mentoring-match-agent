@@ -7,9 +7,6 @@
     },
     "location": {
       "value": "${AZURE_LOCATION}"
-    },
-    "aiProjectConnectionString": {
-      "value": "${AZURE_AI_PROJECT_CONNECTION_STRING}"
     }
   }
 }
