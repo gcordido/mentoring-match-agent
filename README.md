@@ -1,36 +1,38 @@
 # Mentoring Match Agent
 
-A multi-agent solution for matching interns (mentees) with mentors using Azure AI Foundry and Bot Framework.
+A multi-agent solution that automates mentor-mentee matching for the HOLA/SOMOS Employee Resource Groups' internship mentoring program at Microsoft.
 
 ## Overview
 
-This solution automates the mentor-mentee matching process for internship programs:
+Interns authenticate via Microsoft Entra ID, chat with an AI-powered bot to build their profile, and receive a personalized mentor match — all through a web-based chat interface.
 
-1. **Intake Agent** - Welcomes mentees and verifies Microsoft SSO authentication
-2. **Profile Builder Agent** - Conducts conversational interviews to gather mentee information
-3. **Matching Agent** - Analyzes profiles and finds the best mentor match
+1. **Intake Agent** — Welcomes the mentee and collects explicit consent before any data gathering
+2. **Profile Builder Agent** — Conducts a conversational interview to learn about the mentee's interests, goals, and background
+3. **Matching Agent** — Analyzes mentor-mentee compatibility and selects the best match using a weighted rubric
 
 ## Architecture
 
-```
-Microsoft Teams → Azure Bot Service → Multi-Agent Orchestrator → Cosmos DB
-                                              ↓
-                                    Azure AI Foundry (GPT-5.2)
-```
+![Architecture Diagram](diagrams/architecture-diagram0426.png)
+
+**Tech Stack:** React + TypeScript | Azure Static Web Apps | Azure Functions (Python 3.11) | Azure AI Foundry Agent Service (GPT-5.2) | Cosmos DB
 
 ## Prerequisites
 
 - Python 3.11+
+- Node.js 18+ (for frontend)
 - Azure subscription
 - Azure Developer CLI (`azd`)
-- Microsoft Teams (for testing)
 
 ## Getting Started
 
 ### 1. Install dependencies
 
 ```bash
+# Backend
 pip install -e ".[dev]"
+
+# Frontend
+cd frontend && npm install
 ```
 
 ### 2. Configure environment
@@ -46,24 +48,25 @@ cp .env.example .env
 azd up
 ```
 
-### 4. Run locally
+### 4. Provision AI agents
 
 ```bash
-python -m src.bot.app
+python scripts/provision_agents.py
 ```
 
 ## Project Structure
 
 ```
 mentoring-match-agent/
+├── frontend/            # React + TypeScript SPA
 ├── src/
-│   ├── agents/          # AI agents (intake, profile builder, matching)
-│   ├── bot/             # Bot Framework integration
-│   ├── data/            # Data access layer (Cosmos DB)
-│   └── utils/           # Shared utilities
+│   ├── api/             # Azure Functions API layer
+│   ├── foundry_agents/  # AI Foundry orchestrator, prompts, tools
+│   ├── data/            # Data models & Cosmos DB repository
+├── scripts/             # Agent provisioning & utilities
 ├── infra/               # Azure Bicep templates
-├── tests/               # Unit and integration tests
-└── .azd/                # Azure Developer CLI configuration
+├── diagrams/            # Architecture diagrams
+└── tests/               # Unit and integration tests
 ```
 
 ## License
