@@ -13,9 +13,10 @@ interface ChatViewProps {
   userName: string;
   userEmail: string;
   onLogout: () => void;
+  onAdmin?: () => void;
 }
 
-export default function ChatView({ userName, userEmail, onLogout }: ChatViewProps) {
+export default function ChatView({ userName, userEmail, onLogout, onAdmin }: ChatViewProps) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -106,6 +107,11 @@ export default function ChatView({ userName, userEmail, onLogout }: ChatViewProp
         </div>
         <div className="header-actions">
           <DarkModeToggle />
+          {onAdmin && (
+            <button className="btn-secondary" onClick={onAdmin}>
+              ⚙️ Admin
+            </button>
+          )}
           <button className="btn-secondary" onClick={handleReset} disabled={loading}>
             ↻ Restart
           </button>

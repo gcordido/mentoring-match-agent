@@ -4,6 +4,51 @@ export interface ChatResponse {
   reply: string;
 }
 
+export interface AdminStats {
+  mentors: number;
+  mentees: number;
+  matches: number;
+  matched_mentees: number;
+  unmatched_mentees: number;
+  total_capacity: number;
+  remaining_capacity: number;
+}
+
+export interface Mentor {
+  id: string;
+  name: string;
+  email: string;
+  alias: string;
+  location: string;
+  business_function: string;
+  team: string;
+  current_mentees: number;
+  max_mentees: number;
+  hobbies: string[];
+  mentoring_areas: string[];
+}
+
+export interface Mentee {
+  id: string;
+  name: string;
+  email: string;
+  location: string;
+  business_function: string;
+  team: string;
+  matched_mentor_id: string | null;
+  profile_completed_at: string | null;
+}
+
+export interface MatchRecord {
+  id: string;
+  mentee_id: string;
+  mentor_id: string;
+  confidence_score: number;
+  match_explanation: string;
+  created_at: string;
+  status: string;
+}
+
 export async function sendMessage(
   message: string,
   userName: string,
@@ -38,3 +83,31 @@ export async function resetConversation(
 
   return res.json();
 }
+
+// Admin API
+
+async function adminFetch<T>(path: string, options?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}/admin/${path}`, options);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || `Request failed: ${res.status}`);
+  }
+  return res.json();
+}
+
+export const fetchAdminStats = () => adminFetch<AdminStats>("stats");
+
+export const fetchMentors = () =>
+  adminFetch<{ mentors: Mentor[]; count: number }>("mentors");
+
+export const fetchMentees = () =>
+  adminFetch<{ mentees: Mentee[]; count: number }>("mentees");
+
+export const fetchMatches = () =>
+  adminFetch<{ matches: MatchRecord[]; count: number }>("matches");
+
+export const deleteMatch = (matchId: string) =>
+  adminFetch<{ success: boolean }>(
+    `matches/${matchId}`,
+    { method: "DELETE" }
+  );

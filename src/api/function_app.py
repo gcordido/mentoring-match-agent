@@ -7,6 +7,7 @@ This is the SWA Managed API — a thin HTTP shim over the Foundry orchestrator.
 import base64
 import json
 import logging
+import os
 import azure.functions as func
 
 app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
@@ -14,6 +15,11 @@ logger = logging.getLogger(__name__)
 
 ALLOWED_DOMAIN = "microsoft.com"
 MAX_MESSAGE_LENGTH = 2000
+ADMIN_EMAILS = set(
+    e.strip().lower()
+    for e in os.environ.get("ADMIN_EMAILS", "").split(",")
+    if e.strip()
+)
 
 
 def _get_user_email_from_principal(req: func.HttpRequest) -> str:
@@ -75,6 +81,41 @@ def _init_error_response(exc: Exception) -> func.HttpResponse:
         status_code=500,
         mimetype="application/json",
     )
+
+
+def _require_admin(req: func.HttpRequest) -> func.HttpResponse | None:
+    """Return a 403 if the user is not an admin. Returns None if authorized."""
+    email = _get_user_email_from_principal(req).lower()
+    if not ADMIN_EMAILS:
+        return func.HttpResponse(
+            json.dumps({"error": "Admin access is not configured"}),
+            status_code=403,
+            mimetype="application/json",
+        )
+    if email not in ADMIN_EMAILS:
+        return func.HttpResponse(
+            json.dumps({"error": "Admin access required"}),
+            status_code=403,
+            mimetype="application/json",
+        )
+    return None
+
+
+def _load_repository():
+    """Lazy-load the Cosmos DB repository."""
+    try:
+        from data.repository import CosmosRepository
+    except ImportError:
+        from src.data.repository import CosmosRepository
+    return CosmosRepository()
+
+
+def _json_default(obj):
+    """Handle datetime serialization."""
+    from datetime import datetime
+    if isinstance(obj, datetime):
+        return obj.isoformat()
+    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
 
 
 @app.route(route="chat", methods=["POST"])
@@ -191,3 +232,266 @@ def health(req: func.HttpRequest) -> func.HttpResponse:
         status_code=200,
         mimetype="application/json",
     )
+
+
+# ---------------------------------------------------------------------------
+# Admin endpoints
+# ---------------------------------------------------------------------------
+
+@app.route(route="admin/mentors", methods=["GET"])
+def admin_list_mentors(req: func.HttpRequest) -> func.HttpResponse:
+    """GET /api/admin/mentors — list all mentors."""
+    denied = _check_domain(req)
+    if denied:
+        return denied
+    _, auth_error = _require_auth(req)
+    if auth_error:
+        return auth_error
+    admin_error = _require_admin(req)
+    if admin_error:
+        return admin_error
+
+    try:
+        import asyncio
+        repo = _load_repository()
+        mentors = asyncio.run(repo.get_all_mentors())
+        data = [m.model_dump(mode="json") for m in mentors]
+        return func.HttpResponse(
+            json.dumps({"mentors": data, "count": len(data)}, default=_json_default),
+            status_code=200,
+            mimetype="application/json",
+        )
+    except Exception as exc:
+        logger.exception("Error listing mentors: %s", exc)
+        return func.HttpResponse(
+            json.dumps({"error": "Failed to retrieve mentors"}),
+            status_code=500,
+            mimetype="application/json",
+        )
+
+
+@app.route(route="admin/mentors", methods=["POST"])
+def admin_create_mentor(req: func.HttpRequest) -> func.HttpResponse:
+    """POST /api/admin/mentors — add or update a mentor."""
+    denied = _check_domain(req)
+    if denied:
+        return denied
+    _, auth_error = _require_auth(req)
+    if auth_error:
+        return auth_error
+    admin_error = _require_admin(req)
+    if admin_error:
+        return admin_error
+
+    try:
+        body = req.get_json()
+    except ValueError:
+        return func.HttpResponse(
+            json.dumps({"error": "Invalid JSON body"}),
+            status_code=400,
+            mimetype="application/json",
+        )
+
+    required = ["name", "email"]
+    missing = [f for f in required if not body.get(f)]
+    if missing:
+        return func.HttpResponse(
+            json.dumps({"error": f"Missing required fields: {', '.join(missing)}"}),
+            status_code=400,
+            mimetype="application/json",
+        )
+
+    try:
+        import asyncio
+        from data.models import MentorProfile
+    except ImportError:
+        import asyncio
+        from src.data.models import MentorProfile
+
+    try:
+        repo = _load_repository()
+        mentor = MentorProfile(
+            name=body["name"],
+            email=body["email"],
+            alias=body.get("alias", ""),
+            location=body.get("location", ""),
+            open_to_in_person=body.get("open_to_in_person", False),
+            business_function=body.get("business_function", ""),
+            education_level=body.get("education_level", ""),
+            team=body.get("team", ""),
+            current_work_summary=body.get("current_work_summary", ""),
+            hobbies=body.get("hobbies", []),
+            mentoring_areas=body.get("mentoring_areas", []),
+            erg_affiliation=body.get("erg_affiliation", []),
+            interesting_fact=body.get("interesting_fact", ""),
+            max_mentees=body.get("max_mentees", 3),
+        )
+        asyncio.run(repo.create_mentor(mentor))
+        return func.HttpResponse(
+            json.dumps({"success": True, "mentor_id": mentor.id, "name": mentor.name}, default=_json_default),
+            status_code=201,
+            mimetype="application/json",
+        )
+    except Exception as exc:
+        logger.exception("Error creating mentor: %s", exc)
+        return func.HttpResponse(
+            json.dumps({"error": "Failed to create mentor"}),
+            status_code=500,
+            mimetype="application/json",
+        )
+
+
+@app.route(route="admin/mentees", methods=["GET"])
+def admin_list_mentees(req: func.HttpRequest) -> func.HttpResponse:
+    """GET /api/admin/mentees — list all mentees."""
+    denied = _check_domain(req)
+    if denied:
+        return denied
+    _, auth_error = _require_auth(req)
+    if auth_error:
+        return auth_error
+    admin_error = _require_admin(req)
+    if admin_error:
+        return admin_error
+
+    try:
+        import asyncio
+        repo = _load_repository()
+        mentees = asyncio.run(repo.get_all_mentees())
+        data = [m.model_dump(mode="json") for m in mentees]
+        return func.HttpResponse(
+            json.dumps({"mentees": data, "count": len(data)}, default=_json_default),
+            status_code=200,
+            mimetype="application/json",
+        )
+    except Exception as exc:
+        logger.exception("Error listing mentees: %s", exc)
+        return func.HttpResponse(
+            json.dumps({"error": "Failed to retrieve mentees"}),
+            status_code=500,
+            mimetype="application/json",
+        )
+
+
+@app.route(route="admin/matches", methods=["GET"])
+def admin_list_matches(req: func.HttpRequest) -> func.HttpResponse:
+    """GET /api/admin/matches — list all matches."""
+    denied = _check_domain(req)
+    if denied:
+        return denied
+    _, auth_error = _require_auth(req)
+    if auth_error:
+        return auth_error
+    admin_error = _require_admin(req)
+    if admin_error:
+        return admin_error
+
+    try:
+        import asyncio
+        repo = _load_repository()
+        matches = asyncio.run(repo.get_all_matches())
+        data = [m.model_dump(mode="json") for m in matches]
+        return func.HttpResponse(
+            json.dumps({"matches": data, "count": len(data)}, default=_json_default),
+            status_code=200,
+            mimetype="application/json",
+        )
+    except Exception as exc:
+        logger.exception("Error listing matches: %s", exc)
+        return func.HttpResponse(
+            json.dumps({"error": "Failed to retrieve matches"}),
+            status_code=500,
+            mimetype="application/json",
+        )
+
+
+@app.route(route="admin/matches/{match_id}", methods=["DELETE"])
+def admin_delete_match(req: func.HttpRequest) -> func.HttpResponse:
+    """DELETE /api/admin/matches/{match_id} — delete a match."""
+    denied = _check_domain(req)
+    if denied:
+        return denied
+    _, auth_error = _require_auth(req)
+    if auth_error:
+        return auth_error
+    admin_error = _require_admin(req)
+    if admin_error:
+        return admin_error
+
+    match_id = req.route_params.get("match_id")
+    if not match_id:
+        return func.HttpResponse(
+            json.dumps({"error": "match_id is required"}),
+            status_code=400,
+            mimetype="application/json",
+        )
+
+    try:
+        import asyncio
+        repo = _load_repository()
+        deleted = asyncio.run(repo.delete_match(match_id))
+        if deleted:
+            return func.HttpResponse(
+                json.dumps({"success": True, "match_id": match_id}),
+                status_code=200,
+                mimetype="application/json",
+            )
+        else:
+            return func.HttpResponse(
+                json.dumps({"error": "Match not found"}),
+                status_code=404,
+                mimetype="application/json",
+            )
+    except Exception as exc:
+        logger.exception("Error deleting match %s: %s", match_id, exc)
+        return func.HttpResponse(
+            json.dumps({"error": "Failed to delete match"}),
+            status_code=500,
+            mimetype="application/json",
+        )
+
+
+@app.route(route="admin/stats", methods=["GET"])
+def admin_stats(req: func.HttpRequest) -> func.HttpResponse:
+    """GET /api/admin/stats — dashboard statistics."""
+    denied = _check_domain(req)
+    if denied:
+        return denied
+    _, auth_error = _require_auth(req)
+    if auth_error:
+        return auth_error
+    admin_error = _require_admin(req)
+    if admin_error:
+        return admin_error
+
+    try:
+        import asyncio
+        repo = _load_repository()
+        mentors = asyncio.run(repo.get_all_mentors())
+        mentees = asyncio.run(repo.get_all_mentees())
+        matches = asyncio.run(repo.get_all_matches())
+
+        total_capacity = sum(m.max_mentees for m in mentors)
+        used_capacity = sum(m.current_mentees for m in mentors)
+        matched_mentees = sum(1 for m in mentees if m.matched_mentor_id)
+
+        return func.HttpResponse(
+            json.dumps({
+                "mentors": len(mentors),
+                "mentees": len(mentees),
+                "matches": len(matches),
+                "matched_mentees": matched_mentees,
+                "unmatched_mentees": len(mentees) - matched_mentees,
+                "total_capacity": total_capacity,
+                "remaining_capacity": total_capacity - used_capacity,
+            }),
+            status_code=200,
+            mimetype="application/json",
+        )
+    except Exception as exc:
+        logger.exception("Error computing stats: %s", exc)
+        return func.HttpResponse(
+            json.dumps({"error": "Failed to compute statistics"}),
+            status_code=500,
+            mimetype="application/json",
+        )

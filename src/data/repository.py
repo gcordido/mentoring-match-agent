@@ -134,3 +134,31 @@ class CosmosRepository:
         if items:
             return Match(**items[0])
         return None
+
+    async def get_all_mentees(self) -> list[MenteeProfile]:
+        """Get all mentees."""
+        query = "SELECT * FROM c WHERE c.partitionKey = 'mentee'"
+        items = list(self.mentees_container.query_items(query=query, enable_cross_partition_query=True))
+        return [MenteeProfile(**item) for item in items]
+
+    async def get_all_matches(self) -> list[Match]:
+        """Get all matches."""
+        query = "SELECT * FROM c WHERE c.partitionKey = 'match'"
+        items = list(self.matches_container.query_items(query=query, enable_cross_partition_query=True))
+        return [Match(**item) for item in items]
+
+    async def delete_match(self, match_id: str) -> bool:
+        """Delete a match by ID. Returns True if deleted."""
+        try:
+            self.matches_container.delete_item(item=match_id, partition_key="match")
+            return True
+        except CosmosResourceNotFoundError:
+            return False
+
+    async def delete_mentor(self, mentor_id: str) -> bool:
+        """Delete a mentor by ID. Returns True if deleted."""
+        try:
+            self.mentors_container.delete_item(item=mentor_id, partition_key="mentor")
+            return True
+        except CosmosResourceNotFoundError:
+            return False
