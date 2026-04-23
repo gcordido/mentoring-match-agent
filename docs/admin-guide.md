@@ -1,0 +1,86 @@
+# Admin Guide
+
+## Overview
+
+The admin dashboard lets program coordinators manage mentors, view mentee profiles, monitor matches, and track program capacity.
+
+## Accessing the Dashboard
+
+1. Sign in at the app URL with your `@microsoft.com` account
+2. Click the **⚙️ Admin** button in the chat header
+3. If you see a 403 error, your email needs to be added to the `ADMIN_EMAILS` configuration
+
+### Configuring Admin Access
+
+Set the `ADMIN_EMAILS` environment variable in Azure Static Web Apps app settings:
+
+```
+ADMIN_EMAILS=admin1@microsoft.com,admin2@microsoft.com
+```
+
+Multiple emails are comma-separated. Only these users can access `/api/admin/*` endpoints.
+
+## Dashboard Tabs
+
+### Overview
+Displays key metrics:
+- **Mentors** — total registered mentors
+- **Mentees** — total registered mentees
+- **Matches** — completed matches
+- **Unmatched** — mentees awaiting a match
+- **Capacity Left** — remaining mentor slots across all mentors
+
+### Mentors
+Table of all registered mentors showing name, team, location, business function, and capacity (current/max mentees).
+
+Mentors are added via the external intake form or through the `POST /api/admin/mentors` API endpoint.
+
+### Mentees
+Table of all mentees with their match status:
+- ✅ **Matched** — paired with a mentor
+- ⏳ **Awaiting match** — profile complete, waiting for matching
+- 📝 **In progress** — still completing their profile via chat
+
+### Matches
+Table of all mentor-mentee matches with confidence scores and dates. Matches can be deleted using the 🗑️ button (this does not delete the mentee's profile).
+
+## API Endpoints
+
+All admin endpoints require authentication and admin role (`ADMIN_EMAILS`).
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/admin/stats` | Program statistics |
+| GET | `/api/admin/mentors` | List all mentors |
+| POST | `/api/admin/mentors` | Add a new mentor |
+| GET | `/api/admin/mentees` | List all mentees |
+| GET | `/api/admin/matches` | List all matches |
+| DELETE | `/api/admin/matches/{id}` | Delete a match |
+
+### Adding a Mentor via API
+
+```bash
+curl -X POST https://<your-app>.azurestaticapps.net/api/admin/mentors \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Maria Garcia",
+    "email": "mgarcia@microsoft.com",
+    "alias": "mgarcia",
+    "location": "Redmond, WA",
+    "business_function": "Software Engineering",
+    "team": "Azure Core",
+    "hobbies": ["Hiking", "Cooking", "Board games"],
+    "mentoring_areas": ["Career Development", "Networking"],
+    "erg_affiliation": ["HOLA", "SOMOS"],
+    "interesting_fact": "Hiked every major trail in WA",
+    "max_mentees": 3
+  }'
+```
+
+## Managing Sessions
+
+To reset a mentee's conversation (e.g., if they need to re-do their profile), they can click the **↻ Restart** button in the chat UI. This clears their conversation state but does not delete their profile from the database.
+
+## Azure Resources
+
+See [azure-resources.md](azure-resources.md) for details on the deployed infrastructure.
