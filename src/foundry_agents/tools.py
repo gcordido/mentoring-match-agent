@@ -1,6 +1,7 @@
 """Tools for Foundry Agents to interact with Cosmos DB."""
 
 import json
+import re
 from datetime import datetime
 
 try:
@@ -10,12 +11,40 @@ except ImportError:
     from src.data.repository import CosmosRepository
     from src.data.models import MenteeProfile, MentorProfile, Match
 
+# Validation limits
+MAX_STRING_LENGTH = 500
+MAX_LIST_ITEMS = 10
+MAX_LIST_ITEM_LENGTH = 200
+EMAIL_PATTERN = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
+
 
 def _json_default(obj):
     """Handle datetime serialization for json.dumps."""
     if isinstance(obj, datetime):
         return obj.isoformat()
     raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
+
+
+def _validate_string(value: str, field_name: str, max_length: int = MAX_STRING_LENGTH) -> str:
+    """Validate and truncate a string field."""
+    if not isinstance(value, str):
+        raise ValueError(f"{field_name} must be a string")
+    return value.strip()[:max_length]
+
+
+def _validate_list(items: list, field_name: str, max_items: int = MAX_LIST_ITEMS) -> list[str]:
+    """Validate and truncate a list of strings."""
+    if not isinstance(items, list):
+        raise ValueError(f"{field_name} must be a list")
+    return [str(item).strip()[:MAX_LIST_ITEM_LENGTH] for item in items[:max_items]]
+
+
+def _validate_email(email: str) -> str:
+    """Validate email format."""
+    email = email.strip()
+    if not EMAIL_PATTERN.match(email):
+        raise ValueError(f"Invalid email format: {email}")
+    return email
 
 
 class MentorTools:
@@ -99,6 +128,18 @@ class MentorTools:
         """
         from datetime import datetime
 
+        # Validate inputs
+        name = _validate_string(name, "name")
+        email = _validate_email(email)
+        location = _validate_string(location, "location")
+        business_function = _validate_string(business_function, "business_function")
+        education_level = _validate_string(education_level, "education_level")
+        team = _validate_string(team, "team")
+        hobbies = _validate_list(hobbies, "hobbies")
+        mentoring_areas = _validate_list(mentoring_areas, "mentoring_areas")
+        erg_affiliation = _validate_list(erg_affiliation, "erg_affiliation")
+        interesting_fact = _validate_string(interesting_fact, "interesting_fact")
+
         # Check if mentee already exists by email
         existing = await self.repository.get_mentee_by_email(email)
         if existing:
@@ -164,6 +205,13 @@ class MentorTools:
         Returns:
             JSON string with match confirmation and details.
         """
+        # Validate inputs
+        mentee_id = _validate_string(mentee_id, "mentee_id")
+        mentor_id = _validate_string(mentor_id, "mentor_id")
+        explanation = _validate_string(explanation, "explanation", max_length=2000)
+        if not isinstance(confidence_score, (int, float)) or not (0.0 <= confidence_score <= 1.0):
+            confidence_score = max(0.0, min(1.0, float(confidence_score)))
+
         # Check if mentee already has a match
         existing_match = await self.repository.get_match_by_mentee(mentee_id)
         if existing_match:

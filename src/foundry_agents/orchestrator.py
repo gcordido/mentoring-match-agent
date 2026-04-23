@@ -13,10 +13,13 @@ Uses the ``azure-ai-agents`` SDK (AgentsClient).
 import asyncio
 import concurrent.futures
 import json
+import logging
 import os
 import threading
 import time
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 from azure.identity import ClientSecretCredential, DefaultAzureCredential
 from azure.ai.agents import AgentsClient
@@ -37,6 +40,21 @@ _CONSENT_KEYWORDS = {
     "go ahead", "i agree", "sounds good", "si", "please", "ready",
     "let's do it", "lets do it", "i consent", "for sure", "why not",
     "i'm down", "im down", "bet", "down", "totally",
+}
+
+# Fast-path decline keywords
+_DECLINE_KEYWORDS = {
+    "no", "nope", "nah", "no thanks", "no thank you", "not interested",
+    "i don't want to", "i dont want to", "pass", "not now", "decline",
+    "i refuse", "no way", "never", "not for me", "i'm good", "im good",
+}
+
+# Ambiguous keywords — user needs more information
+_AMBIGUOUS_KEYWORDS = {
+    "maybe", "not sure", "tell me more", "what is this", "what's this",
+    "idk", "i don't know", "i dont know", "depends", "possibly",
+    "can you explain", "how does it work", "what do you mean",
+    "hmm", "hm", "let me think", "thinking", "perhaps",
 }
 
 # Conversation stages
@@ -161,7 +179,7 @@ class MentoringOrchestrator:
                 f"Missing pre-provisioned agents: {', '.join(missing)}. "
                 f"Run 'python scripts/provision_agents.py' to create them."
             )
-        print(f"Loaded {len(existing)} agents from AI Foundry")
+        logger.info("Loaded %d agents from AI Foundry", len(existing))
 
     # ------------------------------------------------------------------
     # Per-user state helpers
@@ -199,14 +217,18 @@ class MentoringOrchestrator:
             self._mentee_ids.pop(user_id, None)
 
     def _classify_consent(self, message: str) -> str:
-        """Classify whether a message is consent. Returns 'yes' or 'no'.
+        """Classify whether a message is consent, decline, or ambiguous.
 
-        Uses a fast-path keyword check first, then falls back to an LLM call
-        for ambiguous responses like 'for sure', 'I'm game', etc.
+        Returns 'yes', 'no', or 'unclear'.
+        Uses a fast-path keyword check first, then falls back to an LLM call.
         """
         normalized = message.lower().strip().rstrip("!.,?")
         if normalized in _CONSENT_KEYWORDS:
             return "yes"
+        if normalized in _DECLINE_KEYWORDS:
+            return "no"
+        if normalized in _AMBIGUOUS_KEYWORDS:
+            return "unclear"
 
         # LLM classification for natural language consent
         try:
@@ -225,9 +247,10 @@ class MentoringOrchestrator:
                         "content": (
                             "You are a consent classifier. The user was asked: "
                             '"Can I ask you a few questions to find your perfect match?" '
-                            "Classify the user's reply as YES (they agree/consent) "
-                            "or NO (they decline, are unsure, or said something unrelated). "
-                            "Respond with exactly one word: YES or NO."
+                            "Classify the user's reply as YES (they agree/consent), "
+                            "NO (they explicitly decline), "
+                            "or UNCLEAR (they are unsure, asking questions, or said something unrelated). "
+                            "Respond with exactly one word: YES, NO, or UNCLEAR."
                         ),
                     },
                     {"role": "user", "content": message},
@@ -236,9 +259,14 @@ class MentoringOrchestrator:
                 temperature=0,
             )
             answer = (completion.choices[0].message.content or "").strip().upper()
-            return "yes" if answer == "YES" else "no"
+            if answer == "YES":
+                return "yes"
+            elif answer == "NO":
+                return "no"
+            else:
+                return "unclear"
         except Exception:
-            return "no"  # Default to declining on error
+            return "unclear"  # Default to unclear on error
 
     # ------------------------------------------------------------------
     # Message processing
@@ -328,7 +356,7 @@ class MentoringOrchestrator:
                             self._mentee_ids[user_id] = existing_mentee.id
                         self._set_stage(user_id, STAGE_MATCHING)
             except Exception:
-                pass  # DB unreachable — fall through to normal flow
+                logger.debug("DB lookup failed for %s — falling through to normal flow", user_email)
 
         stage = self._get_stage(user_id)
 
@@ -351,6 +379,7 @@ class MentoringOrchestrator:
                 )
             else:
                 consent = self._classify_consent(message)
+                logger.info("Consent classification for user %s: %s", user_id, consent)
                 if consent == "yes":
                     self._set_stage(user_id, STAGE_PROFILE)
                     response = "Thanks for agreeing! 🎉"
@@ -365,13 +394,23 @@ class MentoringOrchestrator:
                         if profile_response:
                             response = response + "\n\n" + profile_response
                     except Exception:
-                        pass
+                        logger.warning("Failed to auto-start profile builder for user %s", user_id, exc_info=True)
                     return response
                 else:
-                    return (
-                        "No worries! If you change your mind, just let me know "
-                        "and we'll get started. 😊"
-                    )
+                    if consent == "no":
+                        return (
+                            "No worries at all! The mentoring program is completely optional. "
+                            "If you change your mind, just come back anytime. 😊"
+                        )
+                    else:
+                        # Unclear / ambiguous
+                        return (
+                            "Great question! The HOLA/SOMOS Mentoring Program pairs you with "
+                            "a Microsoft mentor who shares your interests and background. "
+                            "I'll ask you a few fun questions about your hobbies, goals, and "
+                            "what you're looking for — then we'll find your perfect match!\n\n"
+                            "Would you like to get started?"
+                        )
 
         agent = self._get_agent_for_stage(stage)
         thread = self._get_or_create_thread(user_id, stage)
@@ -447,10 +486,10 @@ class MentoringOrchestrator:
                 run = self.client.runs.get(thread_id=thread.id, run_id=run.id)
 
         if run.status == "failed":
-            error_detail = getattr(run, "last_error", None)
+            logger.error("Agent run failed for user %s: %s", user_id, getattr(run, "last_error", "unknown"))
             return (
-                f"I'm sorry, something went wrong ({error_detail}). "
-                "Please try again or type 'restart' to start over."
+                "I'm sorry, something went wrong. "
+                "Please try again or click Restart to start over."
             )
 
         # Get the agent's response

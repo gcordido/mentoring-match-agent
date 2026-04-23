@@ -115,7 +115,7 @@ export default function ChatView({ userName, userEmail, onLogout }: ChatViewProp
         </div>
       </header>
 
-      <div className="messages-area">
+      <div className="messages-area" aria-live="polite" aria-relevant="additions">
         {messages.map((msg, i) => (
           <div key={i} className={`message ${msg.role}`}>
             <div className="message-bubble">
@@ -149,7 +149,7 @@ export default function ChatView({ userName, userEmail, onLogout }: ChatViewProp
           rows={1}
           disabled={loading}
         />
-        <button className="btn-send" onClick={handleSend} disabled={!input.trim() || loading}>
+        <button className="btn-send" onClick={handleSend} disabled={!input.trim() || loading} aria-label="Send message">
           ➤
         </button>
       </div>

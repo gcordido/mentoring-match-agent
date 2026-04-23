@@ -68,13 +68,10 @@ def _load_orchestrator():
 
 
 def _init_error_response(exc: Exception) -> func.HttpResponse:
-    """Return a 500 with the actual exception for debugging."""
-    import traceback
-    tb = traceback.format_exception(type(exc), exc, exc.__traceback__)
-    detail = "".join(tb[-3:])  # Last 3 frames
+    """Return a generic 500 response; full traceback is logged server-side only."""
     logger.exception("Failed to initialize orchestrator: %s", exc)
     return func.HttpResponse(
-        json.dumps({"error": f"API initialization failure", "detail": str(exc), "trace": detail}),
+        json.dumps({"error": "An internal error occurred. Please try again later."}),
         status_code=500,
         mimetype="application/json",
     )
@@ -126,11 +123,9 @@ def chat(req: func.HttpRequest) -> func.HttpResponse:
     try:
         response = orchestrator.process_message(user_id, user_name, user_email, message)
     except Exception as exc:
-        import traceback
-        tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)[-3:])
-        logger.exception("Error processing message: %s", exc)
+        logger.exception("Error processing message for user %s: %s", user_id, exc)
         return func.HttpResponse(
-            json.dumps({"error": "An error occurred processing your message", "detail": str(exc), "trace": tb}),
+            json.dumps({"error": "An error occurred processing your message. Please try again."}),
             status_code=500,
             mimetype="application/json",
         )
