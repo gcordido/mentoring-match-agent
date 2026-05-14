@@ -1,6 +1,7 @@
 name: mentoring-match-agent
 metadata:
   template: mentoring-match-agent@0.1.0
+resourceGroup: ${RESOURCE_GROUP_NAME}
 services:
   web:
     project: .

@@ -1,4 +1,4 @@
-@description('Base name for the AI Foundry Hub')
+@description('Name of the AI Foundry resource')
 param name string
 
 @description('Name for the AI Foundry Project')
@@ -10,99 +10,64 @@ param location string
 @description('Tags for the resources')
 param tags object = {}
 
-@description('Resource ID of the Azure OpenAI account to connect')
-param openAiResourceId string
+@description('OpenAI model deployment name')
+param modelDeploymentName string = 'gpt-5.2'
 
-@description('Azure OpenAI endpoint URL')
-param openAiEndpoint string
+@description('OpenAI model name')
+param modelName string = 'gpt-5.2'
 
-var storageAccountName = take(replace(toLower(name), '-', ''), 24)
-var keyVaultName = take('kv-${name}', 24)
+@description('OpenAI model version')
+param modelVersion string = '2025-12-11'
 
-resource storageAccount 'Microsoft.Storage/storageAccounts@2023-05-01' = {
-  name: storageAccountName
-  location: location
-  tags: tags
-  kind: 'StorageV2'
-  sku: {
-    name: 'Standard_LRS'
-  }
-  properties: {
-    accessTier: 'Hot'
-    allowBlobPublicAccess: false
-    minimumTlsVersion: 'TLS1_2'
-  }
-}
-
-resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
-  name: keyVaultName
-  location: location
-  tags: tags
-  properties: {
-    tenantId: subscription().tenantId
-    sku: {
-      family: 'A'
-      name: 'standard'
-    }
-    enableRbacAuthorization: true
-  }
-}
-
-resource hub 'Microsoft.MachineLearningServices/workspaces@2024-10-01' = {
+// Foundry resource (CognitiveServices account with project management)
+resource foundry 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
   name: name
   location: location
   tags: tags
-  kind: 'Hub'
+  kind: 'AIServices'
   sku: {
-    name: 'Basic'
-    tier: 'Basic'
+    name: 'S0'
   }
   identity: {
     type: 'SystemAssigned'
   }
   properties: {
-    friendlyName: name
-    storageAccount: storageAccount.id
-    keyVault: keyVault.id
+    allowProjectManagement: true
+    customSubDomainName: name
+    publicNetworkAccess: 'Enabled'
+    disableLocalAuth: false
   }
 }
 
-resource openAiConnection 'Microsoft.MachineLearningServices/workspaces/connections@2024-10-01' = {
-  parent: hub
-  name: 'aoai-connection'
+// Foundry project (child of the Foundry resource)
+resource project 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = {
+  name: projectName
+  parent: foundry
+  location: location
+  identity: {
+    type: 'SystemAssigned'
+  }
+  properties: {}
+}
+
+// Model deployment on the Foundry resource
+resource modelDeployment 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = {
+  parent: foundry
+  name: modelDeploymentName
+  sku: {
+    name: 'GlobalStandard'
+    capacity: 30
+  }
   properties: {
-    category: 'AzureOpenAI'
-    target: openAiEndpoint
-    authType: 'AAD'
-    isSharedToAll: true
-    metadata: {
-      ApiType: 'Azure'
-      ResourceId: openAiResourceId
+    model: {
+      format: 'OpenAI'
+      name: modelName
+      version: modelVersion
     }
   }
 }
 
-resource project 'Microsoft.MachineLearningServices/workspaces@2024-10-01' = {
-  name: projectName
-  location: location
-  tags: tags
-  kind: 'Project'
-  sku: {
-    name: 'Basic'
-    tier: 'Basic'
-  }
-  identity: {
-    type: 'SystemAssigned'
-  }
-  properties: {
-    friendlyName: projectName
-    hubResourceId: hub.id
-  }
-}
-
-output hubName string = hub.name
-output hubId string = hub.id
+output name string = foundry.name
+output endpoint string = foundry.properties.endpoint
 output projectName string = project.name
-output projectId string = project.id
-output connectionString string = 'https://${hub.name}.services.ai.azure.com/api/projects/${project.name}'
-output hubPrincipalId string = hub.identity.principalId
+output foundryResourceId string = foundry.id

@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.26.170.59819",
-      "templateHash": "18309878974298613045"
+      "templateHash": "14012038614069748548"
     }
   },
   "parameters": {
@@ -31,11 +31,11 @@
         "description": "Name of the resource group"
       }
     },
-    "openAiResourceName": {
+    "aiFoundryName": {
       "type": "string",
       "defaultValue": "",
       "metadata": {
-        "description": "Name of the Azure OpenAI resource"
+        "description": "Name of the AI Foundry resource"
       }
     },
     "cosmosDbAccountName": {
@@ -79,7 +79,7 @@
     {
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2022-09-01",
-      "name": "openai",
+      "name": "aifoundry",
       "resourceGroup": "[if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))]",
       "properties": {
         "expressionEvaluationOptions": {
@@ -87,7 +87,10 @@
         },
         "mode": "Incremental",
         "parameters": {
-          "name": "[if(not(empty(parameters('openAiResourceName'))), createObject('value', parameters('openAiResourceName')), createObject('value', format('{0}{1}', variables('abbrs').cognitiveServicesAccounts, variables('resourceToken'))))]",
+          "name": "[if(not(empty(parameters('aiFoundryName'))), createObject('value', parameters('aiFoundryName')), createObject('value', 'mentoring-match-foundry'))]",
+          "projectName": {
+            "value": "mentoring-match-project"
+          },
           "location": {
             "value": "[parameters('location')]"
           },
@@ -102,157 +105,95 @@
             "_generator": {
               "name": "bicep",
               "version": "0.26.170.59819",
-              "templateHash": "7155346086268501604"
+              "templateHash": "15060338212399875880"
             }
           },
           "parameters": {
             "name": {
               "type": "string",
               "metadata": {
-                "description": "Name of the Azure OpenAI resource"
+                "description": "Name of the AI Foundry resource"
+              }
+            },
+            "projectName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name for the AI Foundry Project"
               }
             },
             "location": {
               "type": "string",
               "metadata": {
-                "description": "Location for the resource"
+                "description": "Location for the resources"
               }
             },
             "tags": {
               "type": "object",
               "defaultValue": {},
               "metadata": {
-                "description": "Tags for the resource"
+                "description": "Tags for the resources"
               }
             },
-            "raiPolicyName": {
+            "modelDeploymentName": {
               "type": "string",
-              "defaultValue": "mentoring-match-strict",
+              "defaultValue": "gpt-5.2",
               "metadata": {
-                "description": "Name of the custom RAI policy to apply to the gpt-5.2 deployment"
+                "description": "OpenAI model deployment name"
+              }
+            },
+            "modelName": {
+              "type": "string",
+              "defaultValue": "gpt-5.2",
+              "metadata": {
+                "description": "OpenAI model name"
+              }
+            },
+            "modelVersion": {
+              "type": "string",
+              "defaultValue": "2025-12-11",
+              "metadata": {
+                "description": "OpenAI model version"
               }
             }
           },
           "resources": [
             {
               "type": "Microsoft.CognitiveServices/accounts",
-              "apiVersion": "2024-10-01",
+              "apiVersion": "2025-06-01",
               "name": "[parameters('name')]",
               "location": "[parameters('location')]",
               "tags": "[parameters('tags')]",
-              "kind": "OpenAI",
+              "kind": "AIServices",
               "sku": {
                 "name": "S0"
               },
+              "identity": {
+                "type": "SystemAssigned"
+              },
               "properties": {
+                "allowProjectManagement": true,
                 "customSubDomainName": "[parameters('name')]",
-                "publicNetworkAccess": "Enabled"
+                "publicNetworkAccess": "Enabled",
+                "disableLocalAuth": false
               }
             },
             {
-              "type": "Microsoft.CognitiveServices/accounts/raiPolicies",
-              "apiVersion": "2024-10-01",
-              "name": "[format('{0}/{1}', parameters('name'), parameters('raiPolicyName'))]",
-              "properties": {
-                "mode": "Blocking",
-                "basePolicyName": "Microsoft.Default",
-                "contentFilters": [
-                  {
-                    "name": "Hate",
-                    "severityThreshold": "Medium",
-                    "blocking": true,
-                    "enabled": true,
-                    "source": "Prompt"
-                  },
-                  {
-                    "name": "Sexual",
-                    "severityThreshold": "Medium",
-                    "blocking": true,
-                    "enabled": true,
-                    "source": "Prompt"
-                  },
-                  {
-                    "name": "Violence",
-                    "severityThreshold": "Medium",
-                    "blocking": true,
-                    "enabled": true,
-                    "source": "Prompt"
-                  },
-                  {
-                    "name": "Selfharm",
-                    "severityThreshold": "Medium",
-                    "blocking": true,
-                    "enabled": true,
-                    "source": "Prompt"
-                  },
-                  {
-                    "name": "Hate",
-                    "severityThreshold": "Medium",
-                    "blocking": true,
-                    "enabled": true,
-                    "source": "Completion"
-                  },
-                  {
-                    "name": "Sexual",
-                    "severityThreshold": "Medium",
-                    "blocking": true,
-                    "enabled": true,
-                    "source": "Completion"
-                  },
-                  {
-                    "name": "Violence",
-                    "severityThreshold": "Medium",
-                    "blocking": true,
-                    "enabled": true,
-                    "source": "Completion"
-                  },
-                  {
-                    "name": "Selfharm",
-                    "severityThreshold": "Medium",
-                    "blocking": true,
-                    "enabled": true,
-                    "source": "Completion"
-                  },
-                  {
-                    "name": "Jailbreak",
-                    "blocking": true,
-                    "enabled": true,
-                    "source": "Prompt"
-                  },
-                  {
-                    "name": "Indirect Attack",
-                    "blocking": true,
-                    "enabled": true,
-                    "source": "Prompt"
-                  },
-                  {
-                    "name": "Protected Material Text",
-                    "blocking": true,
-                    "enabled": true,
-                    "source": "Completion"
-                  },
-                  {
-                    "name": "Protected Material Code",
-                    "blocking": false,
-                    "enabled": true,
-                    "source": "Completion"
-                  },
-                  {
-                    "name": "Profanity",
-                    "blocking": true,
-                    "enabled": true,
-                    "source": "Completion"
-                  }
-                ]
+              "type": "Microsoft.CognitiveServices/accounts/projects",
+              "apiVersion": "2025-06-01",
+              "name": "[format('{0}/{1}', parameters('name'), parameters('projectName'))]",
+              "location": "[parameters('location')]",
+              "identity": {
+                "type": "SystemAssigned"
               },
+              "properties": {},
               "dependsOn": [
                 "[resourceId('Microsoft.CognitiveServices/accounts', parameters('name'))]"
               ]
             },
             {
               "type": "Microsoft.CognitiveServices/accounts/deployments",
-              "apiVersion": "2024-10-01",
-              "name": "[format('{0}/{1}', parameters('name'), 'gpt-5.2')]",
+              "apiVersion": "2025-06-01",
+              "name": "[format('{0}/{1}', parameters('name'), parameters('modelDeploymentName'))]",
               "sku": {
                 "name": "GlobalStandard",
                 "capacity": 30
@@ -260,33 +201,31 @@
               "properties": {
                 "model": {
                   "format": "OpenAI",
-                  "name": "gpt-5.2",
-                  "version": "2025-04-14"
-                },
-                "raiPolicyName": "[parameters('raiPolicyName')]"
+                  "name": "[parameters('modelName')]",
+                  "version": "[parameters('modelVersion')]"
+                }
               },
               "dependsOn": [
-                "[resourceId('Microsoft.CognitiveServices/accounts', parameters('name'))]",
-                "[resourceId('Microsoft.CognitiveServices/accounts/raiPolicies', parameters('name'), parameters('raiPolicyName'))]"
+                "[resourceId('Microsoft.CognitiveServices/accounts', parameters('name'))]"
               ]
             }
           ],
           "outputs": {
-            "endpoint": {
-              "type": "string",
-              "value": "[reference(resourceId('Microsoft.CognitiveServices/accounts', parameters('name')), '2024-10-01').endpoint]"
-            },
             "name": {
               "type": "string",
               "value": "[parameters('name')]"
             },
-            "resourceId": {
+            "endpoint": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.CognitiveServices/accounts', parameters('name')), '2025-06-01').endpoint]"
+            },
+            "projectName": {
+              "type": "string",
+              "value": "[parameters('projectName')]"
+            },
+            "foundryResourceId": {
               "type": "string",
               "value": "[resourceId('Microsoft.CognitiveServices/accounts', parameters('name'))]"
-            },
-            "raiPolicyName": {
-              "type": "string",
-              "value": "[parameters('raiPolicyName')]"
             }
           }
         }
@@ -476,219 +415,6 @@
     {
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2022-09-01",
-      "name": "aifoundry",
-      "resourceGroup": "[if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))]",
-      "properties": {
-        "expressionEvaluationOptions": {
-          "scope": "inner"
-        },
-        "mode": "Incremental",
-        "parameters": {
-          "name": {
-            "value": "mentoring-match-hub"
-          },
-          "projectName": {
-            "value": "mentoring-match-project"
-          },
-          "location": {
-            "value": "[parameters('location')]"
-          },
-          "tags": {
-            "value": "[variables('tags')]"
-          },
-          "openAiResourceId": {
-            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'openai'), '2022-09-01').outputs.resourceId.value]"
-          },
-          "openAiEndpoint": {
-            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'openai'), '2022-09-01').outputs.endpoint.value]"
-          }
-        },
-        "template": {
-          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
-          "contentVersion": "1.0.0.0",
-          "metadata": {
-            "_generator": {
-              "name": "bicep",
-              "version": "0.26.170.59819",
-              "templateHash": "11301724824861578561"
-            }
-          },
-          "parameters": {
-            "name": {
-              "type": "string",
-              "metadata": {
-                "description": "Base name for the AI Foundry Hub"
-              }
-            },
-            "projectName": {
-              "type": "string",
-              "metadata": {
-                "description": "Name for the AI Foundry Project"
-              }
-            },
-            "location": {
-              "type": "string",
-              "metadata": {
-                "description": "Location for the resources"
-              }
-            },
-            "tags": {
-              "type": "object",
-              "defaultValue": {},
-              "metadata": {
-                "description": "Tags for the resources"
-              }
-            },
-            "openAiResourceId": {
-              "type": "string",
-              "metadata": {
-                "description": "Resource ID of the Azure OpenAI account to connect"
-              }
-            },
-            "openAiEndpoint": {
-              "type": "string",
-              "metadata": {
-                "description": "Azure OpenAI endpoint URL"
-              }
-            }
-          },
-          "variables": {
-            "storageAccountName": "[take(replace(toLower(parameters('name')), '-', ''), 24)]",
-            "keyVaultName": "[take(format('kv-{0}', parameters('name')), 24)]"
-          },
-          "resources": [
-            {
-              "type": "Microsoft.Storage/storageAccounts",
-              "apiVersion": "2023-05-01",
-              "name": "[variables('storageAccountName')]",
-              "location": "[parameters('location')]",
-              "tags": "[parameters('tags')]",
-              "kind": "StorageV2",
-              "sku": {
-                "name": "Standard_LRS"
-              },
-              "properties": {
-                "accessTier": "Hot",
-                "allowBlobPublicAccess": false,
-                "minimumTlsVersion": "TLS1_2"
-              }
-            },
-            {
-              "type": "Microsoft.KeyVault/vaults",
-              "apiVersion": "2023-07-01",
-              "name": "[variables('keyVaultName')]",
-              "location": "[parameters('location')]",
-              "tags": "[parameters('tags')]",
-              "properties": {
-                "tenantId": "[subscription().tenantId]",
-                "sku": {
-                  "family": "A",
-                  "name": "standard"
-                },
-                "enableRbacAuthorization": true
-              }
-            },
-            {
-              "type": "Microsoft.MachineLearningServices/workspaces",
-              "apiVersion": "2024-10-01",
-              "name": "[parameters('name')]",
-              "location": "[parameters('location')]",
-              "tags": "[parameters('tags')]",
-              "kind": "Hub",
-              "sku": {
-                "name": "Basic",
-                "tier": "Basic"
-              },
-              "identity": {
-                "type": "SystemAssigned"
-              },
-              "properties": {
-                "friendlyName": "[parameters('name')]",
-                "storageAccount": "[resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName'))]",
-                "keyVault": "[resourceId('Microsoft.KeyVault/vaults', variables('keyVaultName'))]"
-              },
-              "dependsOn": [
-                "[resourceId('Microsoft.KeyVault/vaults', variables('keyVaultName'))]",
-                "[resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName'))]"
-              ]
-            },
-            {
-              "type": "Microsoft.MachineLearningServices/workspaces/connections",
-              "apiVersion": "2024-10-01",
-              "name": "[format('{0}/{1}', parameters('name'), 'aoai-connection')]",
-              "properties": {
-                "category": "AzureOpenAI",
-                "target": "[parameters('openAiEndpoint')]",
-                "authType": "AAD",
-                "isSharedToAll": true,
-                "metadata": {
-                  "ApiType": "Azure",
-                  "ResourceId": "[parameters('openAiResourceId')]"
-                }
-              },
-              "dependsOn": [
-                "[resourceId('Microsoft.MachineLearningServices/workspaces', parameters('name'))]"
-              ]
-            },
-            {
-              "type": "Microsoft.MachineLearningServices/workspaces",
-              "apiVersion": "2024-10-01",
-              "name": "[parameters('projectName')]",
-              "location": "[parameters('location')]",
-              "tags": "[parameters('tags')]",
-              "kind": "Project",
-              "sku": {
-                "name": "Basic",
-                "tier": "Basic"
-              },
-              "identity": {
-                "type": "SystemAssigned"
-              },
-              "properties": {
-                "friendlyName": "[parameters('projectName')]",
-                "hubResourceId": "[resourceId('Microsoft.MachineLearningServices/workspaces', parameters('name'))]"
-              },
-              "dependsOn": [
-                "[resourceId('Microsoft.MachineLearningServices/workspaces', parameters('name'))]"
-              ]
-            }
-          ],
-          "outputs": {
-            "hubName": {
-              "type": "string",
-              "value": "[parameters('name')]"
-            },
-            "hubId": {
-              "type": "string",
-              "value": "[resourceId('Microsoft.MachineLearningServices/workspaces', parameters('name'))]"
-            },
-            "projectName": {
-              "type": "string",
-              "value": "[parameters('projectName')]"
-            },
-            "projectId": {
-              "type": "string",
-              "value": "[resourceId('Microsoft.MachineLearningServices/workspaces', parameters('projectName'))]"
-            },
-            "connectionString": {
-              "type": "string",
-              "value": "[format('https://{0}.services.ai.azure.com/api/projects/{1}', parameters('name'), parameters('projectName'))]"
-            },
-            "hubPrincipalId": {
-              "type": "string",
-              "value": "[reference(resourceId('Microsoft.MachineLearningServices/workspaces', parameters('name')), '2024-10-01', 'full').identity.principalId]"
-            }
-          }
-        }
-      },
-      "dependsOn": [
-        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'openai')]",
-        "[subscriptionResourceId('Microsoft.Resources/resourceGroups', if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName'))))]"
-      ]
-    },
-    {
-      "type": "Microsoft.Resources/deployments",
-      "apiVersion": "2022-09-01",
       "name": "staticwebapp",
       "resourceGroup": "[if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))]",
       "properties": {
@@ -705,13 +431,10 @@
             "value": "[variables('tags')]"
           },
           "openAiEndpoint": {
-            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'openai'), '2022-09-01').outputs.endpoint.value]"
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'aifoundry'), '2022-09-01').outputs.endpoint.value]"
           },
           "cosmosEndpoint": {
             "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'cosmosdb'), '2022-09-01').outputs.endpoint.value]"
-          },
-          "aiProjectConnectionString": {
-            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'aifoundry'), '2022-09-01').outputs.connectionString.value]"
           }
         },
         "template": {
@@ -721,7 +444,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.26.170.59819",
-              "templateHash": "13968662090961234622"
+              "templateHash": "5106442711123841450"
             }
           },
           "parameters": {
@@ -754,13 +477,6 @@
               "type": "string",
               "metadata": {
                 "description": "Cosmos DB endpoint"
-              }
-            },
-            "aiProjectConnectionString": {
-              "type": "string",
-              "defaultValue": "",
-              "metadata": {
-                "description": "Azure AI Foundry project connection string"
               }
             },
             "cosmosKey": {
@@ -836,7 +552,6 @@
                 "AZURE_OPENAI_DEPLOYMENT_NAME": "[parameters('openAiDeploymentName')]",
                 "COSMOS_ENDPOINT": "[parameters('cosmosEndpoint')]",
                 "COSMOS_KEY": "[parameters('cosmosKey')]",
-                "AZURE_AI_PROJECT_CONNECTION_STRING": "[parameters('aiProjectConnectionString')]",
                 "AZURE_CLIENT_ID": "[parameters('entraClientId')]",
                 "AZURE_CLIENT_SECRET": "[parameters('entraClientSecret')]",
                 "APP_TENANT_ID": "[parameters('tenantId')]"
@@ -873,7 +588,6 @@
       "dependsOn": [
         "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'aifoundry')]",
         "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'cosmosdb')]",
-        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'openai')]",
         "[subscriptionResourceId('Microsoft.Resources/resourceGroups', if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName'))))]"
       ]
     },
@@ -894,14 +608,8 @@
           "cosmosDbAccountName": {
             "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'cosmosdb'), '2022-09-01').outputs.name.value]"
           },
-          "openAiAccountName": {
-            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'openai'), '2022-09-01').outputs.name.value]"
-          },
-          "aiHubName": {
-            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'aifoundry'), '2022-09-01').outputs.hubName.value]"
-          },
-          "aiProjectName": {
-            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'aifoundry'), '2022-09-01').outputs.projectName.value]"
+          "foundryAccountName": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'aifoundry'), '2022-09-01').outputs.name.value]"
           }
         },
         "template": {
@@ -911,7 +619,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.26.170.59819",
-              "templateHash": "9155367331011824857"
+              "templateHash": "15276365689347140466"
             }
           },
           "parameters": {
@@ -927,60 +635,37 @@
                 "description": "Cosmos DB account name"
               }
             },
-            "openAiAccountName": {
+            "foundryAccountName": {
               "type": "string",
               "metadata": {
-                "description": "OpenAI account name"
-              }
-            },
-            "aiHubName": {
-              "type": "string",
-              "metadata": {
-                "description": "AI Foundry Hub name"
-              }
-            },
-            "aiProjectName": {
-              "type": "string",
-              "metadata": {
-                "description": "AI Foundry Project name"
+                "description": "AI Foundry resource name"
               }
             }
           },
           "variables": {
-            "azureAiDeveloperRoleId": "64702f94-c441-49e6-a78b-ef80e0188fee",
             "cognitiveServicesOpenAiUserRoleId": "5e0bd9bd-7b93-4f28-af87-19fc36ad61bd",
+            "cognitiveServicesContributorRoleId": "25fbc0a9-bd7c-42a3-aa1a-3b75d497ee68",
             "cosmosDbDataContributorRoleId": "00000000-0000-0000-0000-000000000002"
           },
           "resources": [
             {
               "type": "Microsoft.Authorization/roleAssignments",
               "apiVersion": "2022-04-01",
-              "scope": "[format('Microsoft.MachineLearningServices/workspaces/{0}', parameters('aiHubName'))]",
-              "name": "[guid(resourceId('Microsoft.MachineLearningServices/workspaces', parameters('aiHubName')), parameters('principalId'), variables('azureAiDeveloperRoleId'))]",
-              "properties": {
-                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('azureAiDeveloperRoleId'))]",
-                "principalId": "[parameters('principalId')]",
-                "principalType": "ServicePrincipal"
-              }
-            },
-            {
-              "type": "Microsoft.Authorization/roleAssignments",
-              "apiVersion": "2022-04-01",
-              "scope": "[format('Microsoft.MachineLearningServices/workspaces/{0}', parameters('aiProjectName'))]",
-              "name": "[guid(resourceId('Microsoft.MachineLearningServices/workspaces', parameters('aiProjectName')), parameters('principalId'), variables('azureAiDeveloperRoleId'))]",
-              "properties": {
-                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('azureAiDeveloperRoleId'))]",
-                "principalId": "[parameters('principalId')]",
-                "principalType": "ServicePrincipal"
-              }
-            },
-            {
-              "type": "Microsoft.Authorization/roleAssignments",
-              "apiVersion": "2022-04-01",
-              "scope": "[format('Microsoft.CognitiveServices/accounts/{0}', parameters('openAiAccountName'))]",
-              "name": "[guid(resourceId('Microsoft.CognitiveServices/accounts', parameters('openAiAccountName')), parameters('principalId'), variables('cognitiveServicesOpenAiUserRoleId'))]",
+              "scope": "[format('Microsoft.CognitiveServices/accounts/{0}', parameters('foundryAccountName'))]",
+              "name": "[guid(resourceId('Microsoft.CognitiveServices/accounts', parameters('foundryAccountName')), parameters('principalId'), variables('cognitiveServicesOpenAiUserRoleId'))]",
               "properties": {
                 "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('cognitiveServicesOpenAiUserRoleId'))]",
+                "principalId": "[parameters('principalId')]",
+                "principalType": "ServicePrincipal"
+              }
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[format('Microsoft.CognitiveServices/accounts/{0}', parameters('foundryAccountName'))]",
+              "name": "[guid(resourceId('Microsoft.CognitiveServices/accounts', parameters('foundryAccountName')), parameters('principalId'), variables('cognitiveServicesContributorRoleId'))]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('cognitiveServicesContributorRoleId'))]",
                 "principalId": "[parameters('principalId')]",
                 "principalType": "ServicePrincipal"
               }
@@ -1001,7 +686,6 @@
       "dependsOn": [
         "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'aifoundry')]",
         "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'cosmosdb')]",
-        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'openai')]",
         "[subscriptionResourceId('Microsoft.Resources/resourceGroups', if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName'))))]",
         "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'staticwebapp')]"
       ]
@@ -1022,7 +706,7 @@
     },
     "AZURE_OPENAI_ENDPOINT": {
       "type": "string",
-      "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'openai'), '2022-09-01').outputs.endpoint.value]"
+      "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'aifoundry'), '2022-09-01').outputs.endpoint.value]"
     },
     "COSMOS_ENDPOINT": {
       "type": "string",
@@ -1036,17 +720,13 @@
       "type": "string",
       "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'staticwebapp'), '2022-09-01').outputs.endpoint.value]"
     },
-    "AI_FOUNDRY_HUB": {
+    "AI_FOUNDRY_NAME": {
       "type": "string",
-      "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'aifoundry'), '2022-09-01').outputs.hubName.value]"
+      "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'aifoundry'), '2022-09-01').outputs.name.value]"
     },
     "AI_FOUNDRY_PROJECT": {
       "type": "string",
       "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'aifoundry'), '2022-09-01').outputs.projectName.value]"
-    },
-    "AI_PROJECT_CONNECTION_STRING": {
-      "type": "string",
-      "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, if(not(empty(parameters('resourceGroupName'))), parameters('resourceGroupName'), format('{0}{1}', variables('abbrs').resourcesResourceGroups, parameters('environmentName')))), 'Microsoft.Resources/deployments', 'aifoundry'), '2022-09-01').outputs.connectionString.value]"
     }
   }
 }

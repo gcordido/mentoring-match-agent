@@ -12,8 +12,8 @@ param location string
 @description('Name of the resource group')
 param resourceGroupName string = ''
 
-@description('Name of the Azure OpenAI resource')
-param openAiResourceName string = ''
+@description('Name of the AI Foundry resource')
+param aiFoundryName string = ''
 
 @description('Name of the Cosmos DB account')
 param cosmosDbAccountName string = ''
@@ -32,12 +32,13 @@ resource rg 'Microsoft.Resources/resourceGroups@2022-09-01' = {
   tags: tags
 }
 
-// Azure OpenAI (deployment binds the custom RAI policy defined inside the module)
-module openAi './modules/openai.bicep' = {
-  name: 'openai'
+// AI Foundry (replaces separate OpenAI + ML Hub/Project)
+module aiFoundry './modules/aifoundry.bicep' = {
+  name: 'aifoundry'
   scope: rg
   params: {
-    name: !empty(openAiResourceName) ? openAiResourceName : '${abbrs.cognitiveServicesAccounts}${resourceToken}'
+    name: !empty(aiFoundryName) ? aiFoundryName : 'mentoring-match-foundry'
+    projectName: 'mentoring-match-project'
     location: location
     tags: tags
   }
@@ -54,20 +55,6 @@ module cosmosDb './modules/cosmosdb.bicep' = {
   }
 }
 
-// Azure AI Foundry Hub + Project
-module aiFoundry './modules/aifoundry.bicep' = {
-  name: 'aifoundry'
-  scope: rg
-  params: {
-    name: 'mentoring-match-hub'
-    projectName: 'mentoring-match-project'
-    location: location
-    tags: tags
-    openAiResourceId: openAi.outputs.resourceId
-    openAiEndpoint: openAi.outputs.endpoint
-  }
-}
-
 // Static Web App (frontend + managed API)
 module staticWebApp './modules/staticwebapp.bicep' = {
   name: 'staticwebapp'
@@ -76,9 +63,8 @@ module staticWebApp './modules/staticwebapp.bicep' = {
     name: !empty(staticWebAppName) ? staticWebAppName : '${abbrs.staticSites}${resourceToken}'
     location: location
     tags: tags
-    openAiEndpoint: openAi.outputs.endpoint
+    openAiEndpoint: aiFoundry.outputs.endpoint
     cosmosEndpoint: cosmosDb.outputs.endpoint
-    aiProjectConnectionString: aiFoundry.outputs.connectionString
   }
 }
 
@@ -89,9 +75,7 @@ module rbac './modules/rbac.bicep' = {
   params: {
     principalId: staticWebApp.outputs.principalId
     cosmosDbAccountName: cosmosDb.outputs.name
-    openAiAccountName: openAi.outputs.name
-    aiHubName: aiFoundry.outputs.hubName
-    aiProjectName: aiFoundry.outputs.projectName
+    foundryAccountName: aiFoundry.outputs.name
   }
 }
 
@@ -99,10 +83,9 @@ module rbac './modules/rbac.bicep' = {
 output AZURE_LOCATION string = location
 output AZURE_TENANT_ID string = tenant().tenantId
 output RESOURCE_GROUP_NAME string = rg.name
-output AZURE_OPENAI_ENDPOINT string = openAi.outputs.endpoint
+output AZURE_OPENAI_ENDPOINT string = aiFoundry.outputs.endpoint
 output COSMOS_ENDPOINT string = cosmosDb.outputs.endpoint
 output STATIC_WEB_APP_NAME string = staticWebApp.outputs.name
 output STATIC_WEB_APP_ENDPOINT string = staticWebApp.outputs.endpoint
-output AI_FOUNDRY_HUB string = aiFoundry.outputs.hubName
+output AI_FOUNDRY_NAME string = aiFoundry.outputs.name
 output AI_FOUNDRY_PROJECT string = aiFoundry.outputs.projectName
-output AI_PROJECT_CONNECTION_STRING string = aiFoundry.outputs.connectionString
