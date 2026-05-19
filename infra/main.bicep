@@ -32,7 +32,7 @@ resource rg 'Microsoft.Resources/resourceGroups@2022-09-01' = {
   tags: tags
 }
 
-// Azure OpenAI
+// Azure OpenAI (deployment binds the custom RAI policy defined inside the module)
 module openAi './modules/openai.bicep' = {
   name: 'openai'
   scope: rg

@@ -1,112 +1,205 @@
-"""Seed data for testing - sample mentors."""
+"""Seed Cosmos DB with mentor profiles loaded from the SOMOS sign-up CSV."""
 
-from .models import MentorProfile
+from __future__ import annotations
+
+import csv
+import os
+import re
+from pathlib import Path
+from typing import Iterable
+
+from .models import (
+    BUSINESS_FUNCTIONS,
+    EDUCATION_LEVELS,
+    ERG_AFFILIATIONS,
+    MENTORING_AREAS,
+    MentorProfile,
+)
 
 
-SAMPLE_MENTORS = [
-    MentorProfile(
-        id="mentor-001",
-        alias="mgarcia",
-        name="Maria Garcia",
-        email="mgarcia@microsoft.com",
-        max_mentees=3,
-        current_mentees=1,
-        location="Redmond, WA",
-        open_to_in_person=True,
-        business_function="Software Engineering",
-        education_level="Master's",
-        team="Azure Core",
-        current_work_summary="Building distributed caching services for Azure's global infrastructure.",
-        hobbies=["Salsa dancing", "Hiking in the PNW", "Board games"],
-        mentoring_areas=["Career Development", "Being Latino/Hispanic at Microsoft and the U.S.", "Networking"],
-        erg_affiliation=["HOLA", "SOMOS"],
-        interesting_fact="I moved from Mexico City to Seattle and have hiked every major trail in Washington state.",
-    ),
-    MentorProfile(
-        id="mentor-002",
-        alias="crodriguez",
-        name="Carlos Rodriguez",
-        email="crodriguez@microsoft.com",
-        max_mentees=2,
+DEFAULT_CSV_PATH = (
+    "/Users/gcordido/Library/CloudStorage/OneDrive-Microsoft/Documents/"
+    "Clawpilot/SOMOS Mentorship Program - 2026 Mentor Sign Up responses.csv"
+)
+
+
+def _resolve_csv_path() -> Path:
+    raw = os.getenv("MENTORS_CSV_PATH", DEFAULT_CSV_PATH)
+    path = Path(raw).expanduser()
+    if not path.is_file():
+        raise FileNotFoundError(f"Mentor CSV not found at {path}")
+    return path
+
+
+def _normalize_education(value: str) -> str:
+    v = (value or "").strip().lower()
+    if "phd" in v or "ph.d" in v or "doctor" in v:
+        return "PhD"
+    if "master" in v:
+        return "Master's"
+    if "bachelor" in v:
+        return "Bachelor's"
+    # Fallback: return the original if it already matches the enum
+    for level in EDUCATION_LEVELS:
+        if value and value.strip() == level:
+            return level
+    return ""
+
+
+def _normalize_business_function(value: str) -> str:
+    v = (value or "").strip()
+    if not v:
+        return ""
+    # Exact match first
+    for bf in BUSINESS_FUNCTIONS:
+        if v == bf:
+            return bf
+    # Loose match (case-insensitive contains)
+    lower = v.lower()
+    for bf in BUSINESS_FUNCTIONS:
+        if bf.lower() in lower or lower in bf.lower():
+            return bf
+    return v  # keep original if unknown so we don't silently drop data
+
+
+def _split_list(value: str, separators: str = ";,") -> list[str]:
+    if not value:
+        return []
+    # Split on any of the given separator characters
+    pattern = f"[{re.escape(separators)}]"
+    parts = [p.strip() for p in re.split(pattern, value)]
+    return [p for p in parts if p]
+
+
+def _normalize_mentoring_areas(value: str) -> list[str]:
+    raw_parts = _split_list(value, separators=";")
+    normalized: list[str] = []
+    for part in raw_parts:
+        lower = part.lower()
+        match = next(
+            (a for a in MENTORING_AREAS if a.lower() == lower or a.lower() in lower),
+            None,
+        )
+        normalized.append(match or part)
+    # De-dupe while preserving order
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in normalized:
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def _normalize_ergs(value: str) -> list[str]:
+    if not value:
+        return []
+    upper = value.upper()
+    found = [erg for erg in ERG_AFFILIATIONS if erg in upper]
+    return found or [value.strip()]
+
+
+def _normalize_in_person(value: str) -> bool:
+    return (value or "").strip().lower().startswith("y")
+
+
+def _parse_int(value: str, default: int = 1) -> int:
+    try:
+        return int(str(value).strip())
+    except (ValueError, TypeError):
+        return default
+
+
+def _get(row: dict, *keys: str, default: str = "") -> str:
+    """Return the first non-empty value among `keys` from `row`."""
+    for key in keys:
+        if key in row and row[key] is not None and str(row[key]).strip():
+            return str(row[key]).strip()
+    return default
+
+
+def _row_to_mentor(row: dict) -> MentorProfile | None:
+    alias = _get(row, "Alias (e.g. jdoe)", "Alias").lower()
+    name = _get(row, "First and Last Name", "Name")
+    email = _get(row, "Email").lower()
+    if not (alias and name and email):
+        return None
+
+    return MentorProfile(
+        id=f"mentor-{alias}",
+        alias=alias,
+        name=name,
+        email=email,
+        max_mentees=_parse_int(_get(row, "Number of mentees you are willing to take?"), default=1),
         current_mentees=0,
-        location="Mountain View, CA",
-        open_to_in_person=True,
-        business_function="Product Management",
-        education_level="Bachelor's",
-        team="Microsoft 365",
-        current_work_summary="Leading product strategy for collaboration features in Microsoft Teams.",
-        hobbies=["Soccer", "Cooking Colombian food", "Photography"],
-        mentoring_areas=["Leadership", "Navigating conversations with managers", "Industry insights"],
-        erg_affiliation=["HOLA"],
-        interesting_fact="I'm a semi-professional photographer who has exhibited at two galleries in San Francisco.",
-    ),
-    MentorProfile(
-        id="mentor-003",
-        alias="amorales",
-        name="Ana Morales",
-        email="amorales@microsoft.com",
-        max_mentees=3,
-        current_mentees=1,
-        location="Austin, TX",
-        open_to_in_person=True,
-        business_function="User Experience (UX)",
-        education_level="Master's",
-        team="Surface Design",
-        current_work_summary="Designing inclusive and accessible hardware experiences for Surface devices.",
-        hobbies=["Painting", "Yoga", "Volunteering at local art programs"],
-        mentoring_areas=["Personal Growth and Well Being", "Getting involved with ERGs at Microsoft", "Career Development"],
-        erg_affiliation=["HOLA", "SOMOS"],
-        interesting_fact="I grew up in Puerto Rico and I teach free art classes to kids in my neighborhood on weekends.",
-    ),
-    MentorProfile(
-        id="mentor-004",
-        alias="jlopez",
-        name="Jorge Lopez",
-        email="jlopez@microsoft.com",
-        max_mentees=2,
-        current_mentees=1,
-        location="New York, NY",
-        open_to_in_person=False,
-        business_function="Finance",
-        education_level="PhD",
-        team="Corporate Finance",
-        current_work_summary="Developing financial models for strategic investment decisions across Microsoft.",
-        hobbies=["Chess", "Podcast hosting", "Running marathons"],
-        mentoring_areas=["Career Development", "Industry insights", "Help with relocation (e.g. tips, advice, previous experiences)"],
-        erg_affiliation=["HOLA"],
-        interesting_fact="I've run 12 marathons across 8 countries and host a podcast about Latino professionals in tech.",
-    ),
-    MentorProfile(
-        id="mentor-005",
-        alias="lsanchez",
-        name="Lucia Sanchez",
-        email="lsanchez@microsoft.com",
-        max_mentees=3,
-        current_mentees=0,
-        location="Redmond, WA",
-        open_to_in_person=True,
-        business_function="Research",
-        education_level="PhD",
-        team="Microsoft Research",
-        current_work_summary="Researching natural language understanding for low-resource languages including Spanish dialects.",
-        hobbies=["Reading sci-fi novels", "Baking", "Playing guitar"],
-        mentoring_areas=["Being Latino/Hispanic at Microsoft and the U.S.", "Networking", "Personal Growth and Well Being"],
-        erg_affiliation=["SOMOS"],
-        interesting_fact="I play guitar in a cumbia band that performs at local festivals in the Seattle area.",
-    ),
-]
+        location=_get(row, "Work Location (City, State. e.g. Redmond, WA)"),
+        open_to_in_person=_normalize_in_person(
+            _get(row, "Would you be interested in meeting your mentee(s) in person?")
+        ),
+        business_function=_normalize_business_function(
+            _get(row, "Where does your business function align best?")
+        ),
+        education_level=_normalize_education(
+            _get(
+                row,
+                "Where does your background fit best? (Used to match Master's and PhD pursuers appropriately)",
+            )
+        ),
+        team=_get(row, "What team are you on?"),
+        current_work_summary=_get(
+            row, "In ONE sentence, tell us what you are currently working on"
+        ),
+        hobbies=_split_list(
+            _get(
+                row,
+                "Please share three activities you like to participate in during your free time. (ex: Hobby 1, Hobby 2, Hobby 3)",
+            ),
+            separators=",",
+        ),
+        mentoring_areas=_normalize_mentoring_areas(
+            _get(row, "What areas are you able to mentor in?")
+        ),
+        erg_affiliation=_normalize_ergs(
+            _get(row, "Are you affiliated with SOMOS (Early-In-Career) or HOLA?")
+        ),
+        interesting_fact=_get(
+            row, "What's an interesting fact about you? (This will be used to improve matches)"
+        ),
+    )
 
 
-async def seed_mentors(repository) -> list[MentorProfile]:
-    """Seed the database with sample mentors."""
-    created = []
-    for mentor in SAMPLE_MENTORS:
+def load_mentors_from_csv(path: Path | str | None = None) -> list[MentorProfile]:
+    """Parse the SOMOS mentor sign-up CSV into MentorProfile objects."""
+    csv_path = Path(path).expanduser() if path else _resolve_csv_path()
+    mentors: list[MentorProfile] = []
+    skipped = 0
+    with csv_path.open(newline="", encoding="utf-8-sig") as fh:
+        reader = csv.DictReader(fh)
+        for row in reader:
+            mentor = _row_to_mentor(row)
+            if mentor is None:
+                skipped += 1
+                continue
+            mentors.append(mentor)
+    if skipped:
+        print(f"Skipped {skipped} rows missing alias/name/email")
+    return mentors
+
+
+async def seed_mentors(
+    repository, mentors: Iterable[MentorProfile] | None = None
+) -> list[MentorProfile]:
+    """Upsert the provided mentors (or load from CSV by default) into Cosmos DB."""
+    mentors = list(mentors) if mentors is not None else load_mentors_from_csv()
+    created: list[MentorProfile] = []
+    for mentor in mentors:
         try:
-            await repository.create_mentor(mentor)
+            await repository.update_mentor(mentor)  # upsert keeps re-runs idempotent
             created.append(mentor)
-            print(f"Created mentor: {mentor.name}")
-        except Exception as e:
-            print(f"Error creating mentor {mentor.name}: {e}")
+            print(f"Seeded mentor: {mentor.name} ({mentor.alias})")
+        except Exception as exc:  # noqa: BLE001
+            print(f"Error seeding mentor {mentor.name}: {exc}")
+    print(f"\nDone. Seeded {len(created)} of {len(mentors)} mentors.")
     return created
 
 
@@ -114,7 +207,7 @@ if __name__ == "__main__":
     import asyncio
     from .repository import CosmosRepository
 
-    async def main():
+    async def main() -> None:
         repo = CosmosRepository()
         await seed_mentors(repo)
 

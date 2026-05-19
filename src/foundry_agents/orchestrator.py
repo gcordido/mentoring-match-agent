@@ -126,16 +126,27 @@ class MentoringOrchestrator:
 
     @property
     def client(self) -> AgentsClient:
-        """Lazy initialization of the AgentsClient."""
+        """Lazy initialization of the AgentsClient.
+
+        Auth precedence:
+          1. Explicit service principal via AZURE_AI_SP_* env vars (for local dev
+             or scenarios where managed identity isn't available).
+          2. DefaultAzureCredential, which on the SWA resolves to the
+             system-assigned managed identity.
+
+        Note: AZURE_CLIENT_ID / AZURE_CLIENT_SECRET on the SWA are EasyAuth
+        (user sign-in) credentials and are intentionally NOT used for service
+        auth — that app has no service principal in our tenant.
+        """
         if self._client is None:
             if not self.connection_string:
                 raise ValueError(
                     "Azure AI Foundry project connection string is required. "
                     "Set AZURE_AI_PROJECT_CONNECTION_STRING environment variable."
                 )
-            tenant_id = os.getenv("AZURE_TENANT_ID") or os.getenv("APP_TENANT_ID")
-            client_id = os.getenv("AZURE_CLIENT_ID")
-            client_secret = os.getenv("AZURE_CLIENT_SECRET")
+            tenant_id = os.getenv("AZURE_AI_SP_TENANT_ID")
+            client_id = os.getenv("AZURE_AI_SP_CLIENT_ID")
+            client_secret = os.getenv("AZURE_AI_SP_CLIENT_SECRET")
             if tenant_id and client_id and client_secret:
                 credential = ClientSecretCredential(tenant_id, client_id, client_secret)
             else:
@@ -230,6 +241,17 @@ class MentoringOrchestrator:
         if normalized in _AMBIGUOUS_KEYWORDS:
             return "unclear"
 
+        # Lenient fast-path: check if the message contains any consent/decline
+        # keyword as a whole phrase. Decline checked first so "no, not sure"
+        # isn't misclassified as consent because of "sure".
+        padded = f" {normalized} "
+        if any(f" {kw} " in padded for kw in _AMBIGUOUS_KEYWORDS):
+            return "unclear"
+        if any(f" {kw} " in padded for kw in _DECLINE_KEYWORDS):
+            return "no"
+        if any(f" {kw} " in padded for kw in _CONSENT_KEYWORDS):
+            return "yes"
+
         # LLM classification for natural language consent
         try:
             from openai import AzureOpenAI
@@ -255,13 +277,13 @@ class MentoringOrchestrator:
                     },
                     {"role": "user", "content": message},
                 ],
-                max_tokens=1,
+                max_tokens=5,
                 temperature=0,
             )
-            answer = (completion.choices[0].message.content or "").strip().upper()
-            if answer == "YES":
+            answer = (completion.choices[0].message.content or "").strip().upper().rstrip(".,!?")
+            if answer.startswith("YES"):
                 return "yes"
-            elif answer == "NO":
+            elif answer.startswith("NO"):
                 return "no"
             else:
                 return "unclear"

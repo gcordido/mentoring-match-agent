@@ -9,6 +9,10 @@
       "allowedRoles": ["anonymous"]
     },
     {
+      "route": "/api/diag",
+      "allowedRoles": ["anonymous"]
+    },
+    {
       "route": "/api/admin/*",
       "allowedRoles": ["authenticated"]
     },

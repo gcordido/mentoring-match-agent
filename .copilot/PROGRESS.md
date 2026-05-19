@@ -1,9 +1,10 @@
 # Mentoring Match Agent - Progress Document
 
-> **Last Updated:** 2026-03-25T23:36:00Z
+> **Last Updated:** 2026-05-19T15:05:00-07:00
 > **Project Location:** `/Users/gcordido/Local Documents/Projects/2026/mentoring-match-agent`
 > **GitHub Repo:** https://github.com/gcordido/mentoring-match-agent (private)
-> **Issues:** 7 open issues (10 closed via code review + consolidation)
+> **Live URL:** https://agreeable-sky-04ee0710f.7.azurestaticapps.net
+> **Issues:** 6 open issues (11 closed via code review + consolidation + seed completion)
 
 ---
 
@@ -27,6 +28,7 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 | 2026-03-25 | UX redesign: purple theme, dark mode, react-markdown | HOLA brand styling, system dark mode with SVG toggle, markdown chat bubbles |
 | 2026-03-25 | Removed auto-bootstrap on stage transitions | Users now see each agent's response before next stage; matching agent auto-starts via prompt |
 | 2026-03-25 | Issue consolidation: 21→7 open issues | Closed duplicates (#5→#18, #19→#9), verified completed (#6, #8, #10-13, #16-17, #21-25) |
+| 2026-05-18 | Replaced `SAMPLE_MENTORS` with CSV loader; seeded 91 real mentors into Cosmos | Unblocks E2E flow (#18 done → #9 ready); IDs are `mentor-{alias}` for idempotent re-seeds via upsert |
 
 ---
 
@@ -84,7 +86,10 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 | Fix main.parameters.json | ✅ Done | 2026-03-17 | Removed stale Bot Service params, added aiProjectConnectionString |
 | Fix Python imports for deployment | ✅ Done | 2026-03-17 | Relative `..data` → absolute `data` in tools.py; removed `src/api/__init__.py` |
 | Combine azd services | ✅ Done | 2026-03-17 | Single `web` service with prepackage hook builds frontend + copies API |
-| Provision SWA via `azd up` | ✅ Done | 2026-03-17 | `swa-7ixoc6nkkn3ho` at `icy-stone-09d17cd0f.1.azurestaticapps.net` |
+| Provision SWA via `azd up` | ✅ Done | 2026-03-17 | `swa-7ixoc6nkkn3ho` at `agreeable-sky-04ee0710f.7.azurestaticapps.net` (hostname rotated post-redeploy) |
+| Fix main.parameters.json | ✅ Done | 2026-03-17 | Removed stale Bot Service params, added aiProjectConnectionString |
+| Fix Python imports for deployment | ✅ Done | 2026-03-17 | Relative `..data` → absolute `data` in tools.py; removed `src/api/__init__.py` |
+| Combine azd services | ✅ Done | 2026-03-17 | Single `web` service with prepackage hook builds frontend + copies API |
 | Configure Entra ID for SWA | ✅ Done | 2026-03-17 | Redirect URI + AZURE_CLIENT_ID + AZURE_CLIENT_SECRET app settings |
 | Deploy frontend to SWA | ✅ Done | 2026-03-17 | Frontend serving at SWA endpoint (HTTP 200) |
 | Fix SWA managed functions 404 | ✅ Done | 2026-03-17 | Added postdeploy hook with `--api-language python --api-version 3.11`; lazy imports in function_app.py |
@@ -102,16 +107,6 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 | Profile builder bullet lists | ✅ Done | 2026-03-25 | Business functions and mentoring areas as markdown bullet lists |
 | Clean match output | ✅ Done | 2026-03-25 | Removed confidence score display, replaced next steps with warm congratulations |
 | Re-provision agents | ✅ Done | 2026-03-25 | All 3 agents recreated with updated prompts |
-| Fix main.parameters.json | ✅ Done | 2026-03-17 | Removed stale Bot Service params, added aiProjectConnectionString |
-| Fix Python imports for deployment | ✅ Done | 2026-03-17 | Relative `..data` → absolute `data` in tools.py; removed `src/api/__init__.py` |
-| Combine azd services | ✅ Done | 2026-03-17 | Single `web` service with prepackage hook builds frontend + copies API |
-| Provision SWA via `azd up` | ✅ Done | 2026-03-17 | `swa-7ixoc6nkkn3ho` at `icy-stone-09d17cd0f.1.azurestaticapps.net` |
-| Configure Entra ID for SWA | ✅ Done | 2026-03-17 | Redirect URI + AZURE_CLIENT_ID + AZURE_CLIENT_SECRET app settings |
-| Deploy frontend to SWA | ✅ Done | 2026-03-17 | Frontend serving at SWA endpoint (HTTP 200) |
-| Fix SWA managed functions 404 | ✅ Done | 2026-03-17 | Added postdeploy hook with `--api-language python --api-version 3.11`; lazy imports in function_app.py |
-| Fix Entra ID login | ✅ Done | 2026-03-17 | Changed to multi-tenant, enabled ID token issuance, added Graph User.Read permission |
-| Replace MSAL.js with SWA auth | ✅ Done | 2026-03-17 | Removed `@azure/msal-browser`/`@azure/msal-react`; frontend now uses `/.auth/me` + `/.auth/login/aad` |
-| Add @microsoft.com domain check | ✅ Done | 2026-03-17 | API layer checks `X-MS-CLIENT-PRINCIPAL` email domain; returns 403 for non-Microsoft accounts |
 
 ### Phase 4: Testing
 | Task | Status | Date | Notes |
@@ -120,17 +115,24 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 | Run test suite | ✅ Done | 2026-01-24 | **3/3 tests passing** |
 | Fix Pydantic deprecation warnings | ✅ Done | 2026-01-24 | Updated to model_config |
 
+### Phase 9: Real Mentor Data Seeding 🆕
+| Task | Status | Date | Notes |
+|------|--------|------|-------|
+| Replace SAMPLE_MENTORS with CSV loader | ✅ Done | 2026-05-18 | `src/data/seed.py` parses SOMOS 2026 Mentor Sign Up CSV; path overridable via `MENTORS_CSV_PATH` |
+| Grant Cosmos Data Contributor RBAC to local user | ✅ Done | 2026-05-18 | Built-in role `00000000-0000-0000-0000-000000000002` assigned to `gcordido@microsoft.com` on `cosmos-7ixoc6nkkn3ho` |
+| Seed Cosmos DB with real mentors | ✅ Done | 2026-05-18 | 91/91 mentors seeded; all have available capacity; closes #18 |
+
 ### Phase 6: Credentials & AI Foundry
 | Task | Status | Date | Notes |
 |------|--------|------|-------|
-| Create Azure AI Foundry Hub | ✅ Done | 2026-03-19 | `mentoring-match-hub` in rg-dev (eastus2) |
-| Create Azure AI Foundry Project | ✅ Done | 2026-03-19 | `mentoring-match-project` under hub |
-| Connect OpenAI to AI Foundry | ✅ Done | 2026-03-19 | `oai-7ixoc6nkkn3ho` linked to hub |
-| Set AZURE_AI_PROJECT_CONNECTION_STRING | ✅ Done | 2026-03-19 | Set in azd env + SWA app settings |
+| Create Azure AI Foundry resource | ✅ Done | 2026-03-19 | `mentoring-match-foundry` (kind=`AIServices`) in `rg-mentoring` (eastus2). Consolidates OpenAI + Foundry into a single resource (newer pattern, no separate Hub) |
+| Create Azure AI Foundry Project | ✅ Done | 2026-03-19 | `mentoring-match-project` under `mentoring-match-foundry` |
+| Deploy gpt-5.2 model | ✅ Done | — | Deployment name `gpt-5.2`, version `2025-12-11`, RAI policy `Microsoft.DefaultV2` (to be replaced with custom `mentoring-match-strict`) |
+| Set AZURE_AI_PROJECT_CONNECTION_STRING | ✅ Done | — | Current value: `https://mentoring-match-foundry.services.ai.azure.com/api/projects/mentoring-match-project` (new endpoint-style format, not legacy 4-part) |
 | Create .env file | ✅ Done | 2026-03-19 | Populated with Cosmos, OpenAI, AI Foundry endpoints |
 | Update .env.example | ✅ Done | 2026-03-19 | Removed legacy Bot Framework vars, aligned with SWA |
 | Update local.settings.json | ✅ Done | 2026-03-19 | Filled with real endpoint values |
-| Verify all endpoints | ✅ Done | 2026-03-19 | /api/health 200, auth enforced, 3/3 tests pass |
+| Verify all endpoints | ✅ Done | 2026-05-19 | `/api/health` → HTTP 200 at `https://agreeable-sky-04ee0710f.7.azurestaticapps.net` |
 
 ### Phase 7: SDK Migration (azure-ai-agents) 🆕
 | Task | Status | Date | Notes |
@@ -147,16 +149,11 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 
 ## Pending Tasks 🔲
 
-### Phase 1: Database Setup (Blocking E2E Testing)
-| Task | Priority | Blocked By | Issue | Notes |
-|------|----------|------------|-------|-------|
-| Seed Cosmos DB with sample mentors | **High** | Cosmos DB access | [#18](https://github.com/gcordido/mentoring-match-agent/issues/18) | `python -m src.data.seed` — script updated for interest-based profiles but hasn't been run |
-
 ### Phase 2: Testing
 | Task | Priority | Blocked By | Issue | Notes |
 |------|----------|------------|-------|-------|
 | Update tests for Foundry agents | Medium | - | [#7](https://github.com/gcordido/mentoring-match-agent/issues/7) | Need tests for tools.py (get_available_mentors, save_mentee_profile, create_match, get_mentor_details) |
-| End-to-end conversation test | **High** | #18 | [#9](https://github.com/gcordido/mentoring-match-agent/issues/9) | Full SWA flow: login → consent → profile → match. Consolidated from #9 + #19 |
+| End-to-end conversation test | **High** | — (unblocked 2026-05-18) | [#9](https://github.com/gcordido/mentoring-match-agent/issues/9) | Full SWA flow: login → consent → profile → match. 91 real mentors in Cosmos. |
 
 ### Phase 3: Documentation
 | Task | Priority | Blocked By | Issue | Notes |
@@ -183,6 +180,7 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 | [#10-13](https://github.com/gcordido/mentoring-match-agent/issues/10) Teams integration | ✅ Closed | Superseded by SWA architecture |
 | [#16](https://github.com/gcordido/mentoring-match-agent/issues/16) Remove legacy code | ✅ Closed | Legacy agent files removed |
 | [#17](https://github.com/gcordido/mentoring-match-agent/issues/17) SDK migration | ✅ Closed | Migrated to azure-ai-agents |
+| [#18](https://github.com/gcordido/mentoring-match-agent/issues/18) Seed mentors | ✅ Closed | 91 real mentors loaded from SOMOS CSV on 2026-05-18 |
 | [#19](https://github.com/gcordido/mentoring-match-agent/issues/19) SWA e2e test | ✅ Closed | Consolidated into #9 |
 | [#21](https://github.com/gcordido/mentoring-match-agent/issues/21) Content Safety | ✅ Closed | Handled at OpenAI deployment level |
 | [#22](https://github.com/gcordido/mentoring-match-agent/issues/22) Polling timeout | ✅ Closed | 90s timeout + run cancellation |
@@ -194,7 +192,7 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 
 ## Next Immediate Action
 
-**Seed Cosmos DB** (#18) — The matching flow can't work end-to-end until mentors exist in the database. Run `python -m src.data.seed` with proper credentials.
+**End-to-end conversation test (#9)** — Cosmos now has 91 real SOMOS/HOLA mentors. Walk the full SWA flow (login → consent → profile → match) at `https://agreeable-sky-04ee0710f.7.azurestaticapps.net` and confirm the matching agent returns a sensible mentor for a test mentee profile.
 
 ---
 
@@ -257,7 +255,7 @@ mentoring-match-agent/
 │   │   ├── __init__.py
 │   │   ├── models.py
 │   │   ├── repository.py
-│   │   └── seed.py
+│   │   └── seed.py                  # Loads mentors from SOMOS CSV (MENTORS_CSV_PATH env var)
 │   └── utils/
 │       └── __init__.py
 └── tests/
@@ -325,7 +323,15 @@ python -m src.data.seed
 
 ---
 
-## Next Immediate Action
+## Recent Milestone
+
+**COMPLETED: Issue #18 — Seed Cosmos DB with real mentors (2026-05-18)**
+
+- Replaced `SAMPLE_MENTORS` with a CSV loader in `src/data/seed.py`
+- Source: `SOMOS Mentorship Program - 2026 Mentor Sign Up responses.csv` (OneDrive, overridable via `MENTORS_CSV_PATH`)
+- Granted `gcordido@microsoft.com` the Cosmos DB Built-in Data Contributor role on `cosmos-7ixoc6nkkn3ho`
+- 91/91 mentors seeded (68 Bachelor's, 22 Master's, 1 PhD; 63 SOMOS, 28 HOLA; 87 open to in-person)
+- Stable IDs (`mentor-{alias}`) + upsert make re-seeds idempotent
 
 **COMPLETED: Issue #17 — SDK migration to azure-ai-agents (2026-03-19)**
 
@@ -339,22 +345,17 @@ The orchestrator has been fully rewritten for the stable `azure-ai-agents` SDK:
 **Next:** Test end-to-end chat flow (login → send message → get agent response).
 The orchestrator should now initialize successfully. If `/api/chat` still returns errors after auth, check Application Insights for runtime errors.
 
-**Deployed resources (in `rg-dev`):**
-- Cosmos DB: `cosmos-7ixoc6nkkn3ho`
-- Azure OpenAI: `oai-7ixoc6nkkn3ho` (with `gpt-4o` deployment)
-- Static Web App: `swa-7ixoc6nkkn3ho` → `https://icy-stone-09d17cd0f.1.azurestaticapps.net`
+**Deployed resources (in `rg-mentoring`, eastus2, subscription `ai-team`):**
+- Cosmos DB: `cosmos-7ixoc6nkkn3ho` → `https://cosmos-7ixoc6nkkn3ho.documents.azure.com:443/`
+- Azure AI Foundry (AIServices): `mentoring-match-foundry` → `https://mentoring-match-foundry.cognitiveservices.azure.com/`
+  - Deployment: `gpt-5.2`, version `2025-12-11`, current RAI policy `Microsoft.DefaultV2`
+- AI Foundry Project: `mentoring-match-project` (under `mentoring-match-foundry`)
+  - Project endpoint: `https://mentoring-match-foundry.services.ai.azure.com/api/projects/mentoring-match-project`
+- Static Web App: `swa-7ixoc6nkkn3ho` → `https://agreeable-sky-04ee0710f.7.azurestaticapps.net`
   - Frontend: ✅ Serving (HTTP 200)
-  - API (managed functions): ✅ `/api/health` returning HTTP 200
-- AI Foundry Hub: `mentoring-match-hub` (created 2026-03-19)
-  - Key Vault: `mentorinkeyvault0b5c405c`
-  - Storage: `mentorinstoraged1f6dd5ca`
-- AI Foundry Project: `mentoring-match-project` (under hub, created 2026-03-19)
-  - Discovery URL: `https://eastus2.api.azureml.ms/discovery`
-  - Connection string (azd env): `https://eastus2.api.azureml.ms;7a880728-...;rg-dev;mentoring-match-project`
-  - OpenAI connection: `oai-7ixoc6nkkn3ho` linked at hub level
-- AI Foundry Hub: `mentoring-match-hub`
-- AI Foundry Project: `mentoring-match-project`
-- Connection String: set in SWA app settings + azd env
+  - API (managed functions): ✅ `/api/health` returning HTTP 200 (verified 2026-05-19)
+
+> **Note on architecture change:** Earlier versions of this doc referenced a separate `oai-7ixoc6nkkn3ho` Azure OpenAI account, an `mentoring-match-hub` AI Foundry Hub, and the SWA hostname `icy-stone-09d17cd0f.1.azurestaticapps.net`. Those were superseded by the unified `mentoring-match-foundry` AIServices resource. The SWA hostname rotated to `agreeable-sky-04ee0710f.7.azurestaticapps.net` after a redeploy.
 
 **Entra ID App Registration:**
 - Display Name: `mentoring-match-bot-dev`

@@ -71,10 +71,13 @@ def get_client() -> AgentsClient:
     else:
         endpoint = conn_str
 
-    # Use ClientSecretCredential if available, else DefaultAzureCredential
-    tenant_id = os.getenv("AZURE_TENANT_ID") or os.getenv("APP_TENANT_ID")
-    client_id = os.getenv("AZURE_CLIENT_ID")
-    client_secret = os.getenv("AZURE_CLIENT_SECRET")
+    # Use ClientSecretCredential if explicit SP creds are set (local dev/CI),
+    # else fall back to DefaultAzureCredential (which picks up managed identity
+    # on the SWA). AZURE_CLIENT_ID/SECRET are EasyAuth user-sign-in creds, NOT
+    # service-to-service creds, so they are intentionally not used here.
+    tenant_id = os.getenv("AZURE_AI_SP_TENANT_ID")
+    client_id = os.getenv("AZURE_AI_SP_CLIENT_ID")
+    client_secret = os.getenv("AZURE_AI_SP_CLIENT_SECRET")
     if tenant_id and client_id and client_secret:
         credential = ClientSecretCredential(tenant_id, client_id, client_secret)
     else:

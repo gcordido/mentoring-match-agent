@@ -234,6 +234,51 @@ def health(req: func.HttpRequest) -> func.HttpResponse:
     )
 
 
+@app.route(route="diag", methods=["GET"])
+def diag(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    GET /api/diag — TEMPORARY diagnostic endpoint.
+
+    Returns details of any failure when initializing the orchestrator and
+    listing the Foundry agents. Reveals env-var presence (but not values),
+    the auth credential type that DefaultAzureCredential resolved to, and
+    full stack traces for any exception. **Remove before going public.**
+    """
+    import traceback
+
+    info: dict = {
+        "env_present": {
+            "AZURE_AI_PROJECT_CONNECTION_STRING": bool(
+                os.environ.get("AZURE_AI_PROJECT_CONNECTION_STRING")
+            ),
+            "AZURE_AI_SP_CLIENT_ID": bool(os.environ.get("AZURE_AI_SP_CLIENT_ID")),
+            "AZURE_CLIENT_ID": bool(os.environ.get("AZURE_CLIENT_ID")),
+            "AZURE_CLIENT_SECRET": bool(os.environ.get("AZURE_CLIENT_SECRET")),
+            "COSMOS_ENDPOINT": bool(os.environ.get("COSMOS_ENDPOINT")),
+            "MSI_ENDPOINT": bool(os.environ.get("MSI_ENDPOINT")),
+            "IDENTITY_ENDPOINT": bool(os.environ.get("IDENTITY_ENDPOINT")),
+            "WEBSITE_INSTANCE_ID": bool(os.environ.get("WEBSITE_INSTANCE_ID")),
+        },
+    }
+    try:
+        orchestrator = _load_orchestrator()
+        info["orchestrator_init"] = "ok"
+        try:
+            agents = list(orchestrator.client.list_agents())
+            info["agents"] = [{"name": a.name, "id": a.id} for a in agents]
+        except Exception as exc:
+            info["list_agents_error"] = repr(exc)
+            info["list_agents_trace"] = traceback.format_exc()
+    except Exception as exc:
+        info["orchestrator_init_error"] = repr(exc)
+        info["orchestrator_init_trace"] = traceback.format_exc()
+    return func.HttpResponse(
+        json.dumps(info, indent=2, default=str),
+        status_code=200,
+        mimetype="application/json",
+    )
+
+
 # ---------------------------------------------------------------------------
 # Admin endpoints
 # ---------------------------------------------------------------------------
