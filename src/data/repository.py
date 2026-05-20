@@ -4,7 +4,7 @@ import os
 from typing import Optional
 from azure.cosmos import CosmosClient, PartitionKey
 from azure.cosmos.exceptions import CosmosResourceNotFoundError
-from azure.identity import DefaultAzureCredential
+from azure.identity import ClientSecretCredential, DefaultAzureCredential
 
 from .models import MentorProfile, MenteeProfile, Match
 
@@ -25,11 +25,23 @@ class CosmosRepository:
         if not self.endpoint:
             raise ValueError("COSMOS_ENDPOINT is required")
 
-        # Use key if provided, otherwise use DefaultAzureCredential
+        # Auth precedence:
+        #   1. Explicit account key (COSMOS_KEY env var or constructor arg)
+        #   2. Explicit service principal via AZURE_AI_SP_* env vars (matches
+        #      the orchestrator's pattern — used on the SWA because the
+        #      AZURE_CLIENT_ID/SECRET there are EasyAuth user-sign-in creds
+        #      whose SP doesn't live in the resource tenant).
+        #   3. DefaultAzureCredential (managed identity, az login, etc.)
         if self.key:
             self.client = CosmosClient(self.endpoint, credential=self.key)
         else:
-            credential = DefaultAzureCredential()
+            tenant_id = os.getenv("AZURE_AI_SP_TENANT_ID")
+            client_id = os.getenv("AZURE_AI_SP_CLIENT_ID")
+            client_secret = os.getenv("AZURE_AI_SP_CLIENT_SECRET")
+            if tenant_id and client_id and client_secret:
+                credential = ClientSecretCredential(tenant_id, client_id, client_secret)
+            else:
+                credential = DefaultAzureCredential()
             self.client = CosmosClient(self.endpoint, credential=credential)
 
         self.database = self.client.get_database_client(self.database_name)
