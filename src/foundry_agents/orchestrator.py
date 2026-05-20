@@ -521,6 +521,37 @@ class MentoringOrchestrator:
         response = last.text.value if last else ""
 
         if not response:
+            response = ""
+
+        # Auto-handoff: if the profile builder just saved the profile and
+        # transitioned us into the matching stage, invoke the matching agent
+        # now so the user gets the match in the same turn.
+        if (
+            transition_triggered
+            and stage == STAGE_PROFILE
+            and self._get_stage(user_id) == STAGE_MATCHING
+        ):
+            try:
+                with self._lock:
+                    mentee_id = self._mentee_ids.get(user_id)
+                matching_prompt = (
+                    (f"[Context: mentee_id={mentee_id}]\n" if mentee_id else "")
+                    + "The mentee's profile has been saved. "
+                    "Please find the best mentor match now."
+                )
+                matching_response = self._send_to_agent(
+                    user_id, user_name, user_email,
+                    STAGE_MATCHING, matching_prompt,
+                )
+                if matching_response:
+                    response = (response + "\n\n" + matching_response).strip()
+            except Exception:
+                logger.warning(
+                    "Failed to auto-invoke matching agent for user %s",
+                    user_id, exc_info=True,
+                )
+
+        if not response:
             return "I'm sorry, I didn't get a response. Please try again."
 
         return response
