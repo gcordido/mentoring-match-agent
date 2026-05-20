@@ -1,6 +1,6 @@
 # Mentoring Match Agent - Progress Document
 
-> **Last Updated:** 2026-05-19T15:05:00-07:00
+> **Last Updated:** 2026-05-20T14:15:00-07:00
 > **Project Location:** `/Users/gcordido/Local Documents/Projects/2026/mentoring-match-agent`
 > **GitHub Repo:** https://github.com/gcordido/mentoring-match-agent (private)
 > **Live URL:** https://agreeable-sky-04ee0710f.7.azurestaticapps.net
@@ -29,6 +29,9 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 | 2026-03-25 | Removed auto-bootstrap on stage transitions | Users now see each agent's response before next stage; matching agent auto-starts via prompt |
 | 2026-03-25 | Issue consolidation: 21→7 open issues | Closed duplicates (#5→#18, #19→#9), verified completed (#6, #8, #10-13, #16-17, #21-25) |
 | 2026-05-18 | Replaced `SAMPLE_MENTORS` with CSV loader; seeded 91 real mentors into Cosmos | Unblocks E2E flow (#18 done → #9 ready); IDs are `mentor-{alias}` for idempotent re-seeds via upsert |
+| 2026-05-14 | Migrated infra to new Foundry resource types | Replaced separate OpenAI + ML Hub/Project (`MachineLearningServices/workspaces`) with unified `CognitiveServices/accounts` (kind: AIServices, allowProjectManagement: true) + `/projects`. Deleted `openai.bicep`; single Foundry resource hosts both models and projects. |
+| 2026-05-14 | Re-provisioned all Azure resources in `rg-mentoring` | Subscription transferred to new tenant (`edca8f7b`). Created new resource group, Foundry resource (`mentoring-match-foundry`), project, Cosmos DB, SWA. Re-deployed app via `azd deploy`. |
+| 2026-05-14 | Ported RAI content safety policy to Foundry module | `mentoring-match-strict` policy (medium severity filters, prompt shield, XPIA, profanity) now in `aifoundry.bicep` |
 
 ---
 
@@ -164,6 +167,7 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 ### Phase 4: Future Enhancements
 | Task | Priority | Blocked By | Issue | Notes |
 |------|----------|------------|-------|-------|
+| Email notifications on match | **High** | Auth policy | — | `feature/email-notifications` branch — EmailNotificationService built, sends via Graph API `/me/sendMail`. Blocked: Microsoft corporate tenant blocks device code flow; need Outlook MCP or app registration in corporate tenant. |
 | Configurable matching platform | Low | E2E working | [#20](https://github.com/gcordido/mentoring-match-agent/issues/20) | Epic: config-driven profiles, Jinja2 prompts, multiple matching modes. Not started. |
 | Build admin dashboard | Low | E2E working | [#27](https://github.com/gcordido/mentoring-match-agent/issues/27) | Admin API + frontend for managing matches, mentors, mentees. Not started. |
 
@@ -193,6 +197,8 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 ## Next Immediate Action
 
 **End-to-end conversation test (#9)** — Cosmos now has 91 real SOMOS/HOLA mentors. Walk the full SWA flow (login → consent → profile → match) at `https://agreeable-sky-04ee0710f.7.azurestaticapps.net` and confirm the matching agent returns a sensible mentor for a test mentee profile.
+
+**Email notifications** — `feature/email-notifications` branch has the code ready but needs an auth approach that works with the Microsoft corporate tenant. Next step: explore `@softeria/ms-365-mcp-server` (Outlook MCP) which has a pre-registered app that may bypass Conditional Access policies.
 
 ---
 
@@ -228,10 +234,9 @@ mentoring-match-agent/
 │   ├── main.parameters.json
 │   └── modules/
 │       ├── staticwebapp.bicep       # 🆕 Static Web App (Standard tier)
+│       ├── aifoundry.bicep          # 🆕 Foundry resource + project + RAI policy + model deployment
 │       ├── cosmosdb.bicep
-│       ├── openai.bicep
-│       ├── appservice.bicep         # LEGACY (kept on main branch)
-│       └── botservice.bicep         # LEGACY (kept on main branch)
+│       └── rbac.bicep               # RBAC for SWA managed identity
 ├── src/
 │   ├── api/                         # 🆕 SWA Managed API (Azure Functions)
 │   │   ├── __init__.py
