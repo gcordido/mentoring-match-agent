@@ -42,7 +42,9 @@ Table of all mentees with their match status:
 - 📝 **In progress** — still completing their profile via chat
 
 ### Matches
-Table of all mentor-mentee matches with confidence scores and dates. Matches can be deleted using the 🗑️ button (this does not delete the mentee's profile).
+Table of all mentor-mentee matches with confidence scores and dates. Matches can be deleted using the 🗑️ button. **Deleting a match cascades:** the match record is removed, the mentor's slot is freed (their `current_mentees` count is decremented), **and the mentee's profile is deleted** so they restart the onboarding flow from scratch the next time they chat. The dashboard prompts for confirmation before deleting.
+
+> Caveat: the orchestrator caches a mentee's chat thread in memory keyed by their sign-in identity. If the mentee is actively chatting when the match is deleted, they may need to click the **↻ Restart** button (or refresh) to pick up a fresh onboarding conversation; otherwise their next message resumes the stale thread until the Function App recycles.
 
 ## API Endpoints
 

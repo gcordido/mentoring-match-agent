@@ -57,11 +57,31 @@ export default function AdminDashboard({ userName, onBack, onLogout }: AdminDash
   useEffect(() => { loadData(); }, []);
 
   const handleDeleteMatch = async (matchId: string) => {
+    const match = matches.find((m) => m.id === matchId);
+    const menteeId = match?.mentee_id;
+    const confirmed = window.confirm(
+      "Delete this match?\n\n" +
+        "This will:\n" +
+        "  • Delete the match record\n" +
+        "  • Free the mentor's slot (capacity restored)\n" +
+        "  • Delete the mentee's profile — they will need to restart onboarding from scratch\n\n" +
+        "This cannot be undone."
+    );
+    if (!confirmed) return;
     try {
       await deleteMatch(matchId);
       setMatches((prev) => prev.filter((m) => m.id !== matchId));
+      if (menteeId) {
+        setMentees((prev) => prev.filter((m) => m.id !== menteeId));
+      }
       if (stats) {
-        setStats({ ...stats, matches: stats.matches - 1 });
+        setStats({
+          ...stats,
+          matches: stats.matches - 1,
+          mentees: menteeId ? stats.mentees - 1 : stats.mentees,
+          matched_mentees: Math.max(0, stats.matched_mentees - 1),
+          remaining_capacity: stats.remaining_capacity + 1,
+        });
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete match");
@@ -82,7 +102,7 @@ export default function AdminDashboard({ userName, onBack, onLogout }: AdminDash
         </div>
       </header>
 
-      <nav style={{ display: "flex", gap: "8px", padding: "12px 16px", borderBottom: "1px solid var(--border)" }}>
+      <nav className="admin-tabs">
         {(["overview", "mentors", "mentees", "matches"] as Tab[]).map((t) => (
           <button
             key={t}
@@ -99,8 +119,8 @@ export default function AdminDashboard({ userName, onBack, onLogout }: AdminDash
       </nav>
 
       <div className="messages-area" style={{ padding: "16px" }}>
-        {loading && <p style={{ color: "var(--text-muted)" }}>Loading…</p>}
-        {error && <p style={{ color: "var(--error, #ef4444)" }}>⚠️ {error}</p>}
+        {loading && <p className="admin-muted">Loading…</p>}
+        {error && <p className="admin-error">⚠️ {error}</p>}
 
         {!loading && tab === "overview" && stats && <OverviewTab stats={stats} />}
         {!loading && tab === "mentors" && <MentorsTab mentors={mentors} />}
@@ -123,19 +143,11 @@ function OverviewTab({ stats }: { stats: AdminStats }) {
   ];
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: "12px" }}>
+    <div className="admin-stat-grid">
       {cards.map((c) => (
-        <div
-          key={c.label}
-          style={{
-            padding: "20px",
-            borderRadius: "12px",
-            background: "var(--bg-secondary, #f5f5f5)",
-            textAlign: "center",
-          }}
-        >
-          <div style={{ fontSize: "32px", fontWeight: 700, color: c.color }}>{c.value}</div>
-          <div style={{ fontSize: "14px", color: "var(--text-muted)", marginTop: "4px" }}>{c.label}</div>
+        <div key={c.label} className="admin-stat-card">
+          <div className="admin-stat-value" style={{ color: c.color }}>{c.value}</div>
+          <div className="admin-stat-label">{c.label}</div>
         </div>
       ))}
     </div>
@@ -143,27 +155,27 @@ function OverviewTab({ stats }: { stats: AdminStats }) {
 }
 
 function MentorsTab({ mentors }: { mentors: Mentor[] }) {
-  if (!mentors.length) return <p style={{ color: "var(--text-muted)" }}>No mentors registered yet.</p>;
+  if (!mentors.length) return <p className="admin-muted">No mentors registered yet.</p>;
 
   return (
-    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "14px" }}>
+    <table className="admin-table">
       <thead>
-        <tr style={{ borderBottom: "2px solid var(--border)", textAlign: "left" }}>
-          <th style={{ padding: "8px" }}>Name</th>
-          <th style={{ padding: "8px" }}>Team</th>
-          <th style={{ padding: "8px" }}>Location</th>
-          <th style={{ padding: "8px" }}>Function</th>
-          <th style={{ padding: "8px" }}>Capacity</th>
+        <tr>
+          <th>Name</th>
+          <th>Team</th>
+          <th>Location</th>
+          <th>Function</th>
+          <th>Capacity</th>
         </tr>
       </thead>
       <tbody>
         {mentors.map((m) => (
-          <tr key={m.id} style={{ borderBottom: "1px solid var(--border)" }}>
-            <td style={{ padding: "8px" }}><strong>{m.name}</strong><br /><span style={{ fontSize: "12px", color: "var(--text-muted)" }}>{m.email}</span></td>
-            <td style={{ padding: "8px" }}>{m.team}</td>
-            <td style={{ padding: "8px" }}>{m.location}</td>
-            <td style={{ padding: "8px" }}>{m.business_function}</td>
-            <td style={{ padding: "8px" }}>{m.current_mentees}/{m.max_mentees}</td>
+          <tr key={m.id}>
+            <td><strong>{m.name}</strong><br /><span className="admin-sub">{m.email}</span></td>
+            <td>{m.team}</td>
+            <td>{m.location}</td>
+            <td>{m.business_function}</td>
+            <td>{m.current_mentees}/{m.max_mentees}</td>
           </tr>
         ))}
       </tbody>
@@ -172,33 +184,33 @@ function MentorsTab({ mentors }: { mentors: Mentor[] }) {
 }
 
 function MenteesTab({ mentees }: { mentees: Mentee[] }) {
-  if (!mentees.length) return <p style={{ color: "var(--text-muted)" }}>No mentees registered yet.</p>;
+  if (!mentees.length) return <p className="admin-muted">No mentees registered yet.</p>;
 
   return (
-    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "14px" }}>
+    <table className="admin-table">
       <thead>
-        <tr style={{ borderBottom: "2px solid var(--border)", textAlign: "left" }}>
-          <th style={{ padding: "8px" }}>Name</th>
-          <th style={{ padding: "8px" }}>Team</th>
-          <th style={{ padding: "8px" }}>Location</th>
-          <th style={{ padding: "8px" }}>Function</th>
-          <th style={{ padding: "8px" }}>Status</th>
+        <tr>
+          <th>Name</th>
+          <th>Team</th>
+          <th>Location</th>
+          <th>Function</th>
+          <th>Status</th>
         </tr>
       </thead>
       <tbody>
         {mentees.map((m) => (
-          <tr key={m.id} style={{ borderBottom: "1px solid var(--border)" }}>
-            <td style={{ padding: "8px" }}><strong>{m.name}</strong><br /><span style={{ fontSize: "12px", color: "var(--text-muted)" }}>{m.email}</span></td>
-            <td style={{ padding: "8px" }}>{m.team}</td>
-            <td style={{ padding: "8px" }}>{m.location}</td>
-            <td style={{ padding: "8px" }}>{m.business_function}</td>
-            <td style={{ padding: "8px" }}>
+          <tr key={m.id}>
+            <td><strong>{m.name}</strong><br /><span className="admin-sub">{m.email}</span></td>
+            <td>{m.team}</td>
+            <td>{m.location}</td>
+            <td>{m.business_function}</td>
+            <td>
               {m.matched_mentor_id ? (
                 <span style={{ color: "#22c55e" }}>✅ Matched</span>
               ) : m.profile_completed_at ? (
                 <span style={{ color: "#f59e0b" }}>⏳ Awaiting match</span>
               ) : (
-                <span style={{ color: "var(--text-muted)" }}>📝 In progress</span>
+                <span className="admin-muted">📝 In progress</span>
               )}
             </td>
           </tr>
@@ -216,30 +228,30 @@ function MatchesTab({
   mentees: Mentee[];
   onDelete: (id: string) => void;
 }) {
-  if (!matches.length) return <p style={{ color: "var(--text-muted)" }}>No matches yet.</p>;
+  if (!matches.length) return <p className="admin-muted">No matches yet.</p>;
 
   const mentorMap = Object.fromEntries(mentors.map((m) => [m.id, m.name]));
   const menteeMap = Object.fromEntries(mentees.map((m) => [m.id, m.name]));
 
   return (
-    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "14px" }}>
+    <table className="admin-table">
       <thead>
-        <tr style={{ borderBottom: "2px solid var(--border)", textAlign: "left" }}>
-          <th style={{ padding: "8px" }}>Mentee</th>
-          <th style={{ padding: "8px" }}>Mentor</th>
-          <th style={{ padding: "8px" }}>Score</th>
-          <th style={{ padding: "8px" }}>Date</th>
-          <th style={{ padding: "8px" }}>Actions</th>
+        <tr>
+          <th>Mentee</th>
+          <th>Mentor</th>
+          <th>Score</th>
+          <th>Date</th>
+          <th>Actions</th>
         </tr>
       </thead>
       <tbody>
         {matches.map((m) => (
-          <tr key={m.id} style={{ borderBottom: "1px solid var(--border)" }}>
-            <td style={{ padding: "8px" }}>{menteeMap[m.mentee_id] ?? m.mentee_id}</td>
-            <td style={{ padding: "8px" }}>{mentorMap[m.mentor_id] ?? m.mentor_id}</td>
-            <td style={{ padding: "8px" }}>{(m.confidence_score * 100).toFixed(0)}%</td>
-            <td style={{ padding: "8px" }}>{new Date(m.created_at).toLocaleDateString()}</td>
-            <td style={{ padding: "8px" }}>
+          <tr key={m.id}>
+            <td>{menteeMap[m.mentee_id] ?? m.mentee_id}</td>
+            <td>{mentorMap[m.mentor_id] ?? m.mentor_id}</td>
+            <td>{(m.confidence_score * 100).toFixed(0)}%</td>
+            <td>{new Date(m.created_at).toLocaleDateString()}</td>
+            <td>
               <button
                 className="btn-secondary"
                 style={{ fontSize: "12px", padding: "4px 8px" }}

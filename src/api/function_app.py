@@ -538,10 +538,17 @@ def dash_matches(req: func.HttpRequest) -> func.HttpResponse:
     try:
         import asyncio
         repo = _load_repository()
-        deleted = asyncio.run(repo.delete_match(match_id))
-        if deleted:
+        result = asyncio.run(repo.delete_match(match_id))
+        if result["deleted"]:
             return func.HttpResponse(
-                json.dumps({"success": True, "match_id": match_id}),
+                json.dumps({
+                    "success": True,
+                    "match_id": match_id,
+                    "mentor_id": result["mentor_id"],
+                    "mentee_id": result["mentee_id"],
+                    "mentor_updated": result["mentor_updated"],
+                    "mentee_deleted": result["mentee_deleted"],
+                }),
                 status_code=200,
                 mimetype="application/json",
             )

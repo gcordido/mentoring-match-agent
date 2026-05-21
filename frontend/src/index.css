@@ -20,10 +20,18 @@
   --color-text: var(--hola-gray);
   --color-text-muted: #8a8d91;
   --color-bg: #fafafa;
+  --color-bg-secondary: #f5f5f5;
   --color-surface: #ffffff;
   --color-border: #e4e4e4;
+  --color-error: #ef4444;
   --color-badge-bg: var(--hola-purple-light);
   --color-badge-text: var(--hola-purple);
+
+  /* Short-name aliases — components reference these directly */
+  --text-muted: var(--color-text-muted);
+  --border: var(--color-border);
+  --bg-secondary: var(--color-bg-secondary);
+  --error: var(--color-error);
 
   margin: 0;
   padding: 0;
@@ -32,20 +40,34 @@
 /* ── Dark mode ─────────────────────────────────── */
 :root[data-mode="dark"] {
   --color-bg: #1a1a1e;
+  --color-bg-secondary: #26262b;
   --color-surface: #26262b;
   --color-text: #e4e4e6;
   --color-text-muted: #8a8a8f;
   --color-border: #3a3a40;
+  --color-error: #f87171;
+
+  --text-muted: var(--color-text-muted);
+  --border: var(--color-border);
+  --bg-secondary: var(--color-bg-secondary);
+  --error: var(--color-error);
 }
 
 /* System dark mode preference (applied before JS hydrates) */
 @media (prefers-color-scheme: dark) {
   :root:not([data-mode="light"]) {
     --color-bg: #1a1a1e;
+    --color-bg-secondary: #26262b;
     --color-surface: #26262b;
     --color-text: #e4e4e6;
     --color-text-muted: #8a8a8f;
     --color-border: #3a3a40;
+    --color-error: #f87171;
+
+    --text-muted: var(--color-text-muted);
+    --border: var(--color-border);
+    --bg-secondary: var(--color-bg-secondary);
+    --error: var(--color-error);
   }
 }
 

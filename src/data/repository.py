@@ -159,10 +159,81 @@ class CosmosRepository:
         items = list(self.matches_container.query_items(query=query, enable_cross_partition_query=True))
         return [Match(**item) for item in items]
 
-    async def delete_match(self, match_id: str) -> bool:
-        """Delete a match by ID. Returns True if deleted."""
+    async def delete_match(self, match_id: str) -> dict:
+        """
+        Delete a match and cascade: decrement the mentor's mentee count
+        (floor 0) and delete the mentee profile entirely so they restart
+        onboarding from scratch.
+
+        Returns a dict describing what actually happened. ``deleted`` is
+        False only when the match document itself did not exist (404).
+        Other sub-steps are best-effort and recorded individually so a
+        corrupt foreign key doesn't block cleanup of the rest.
+        """
+        # 1. Read the match to discover mentor_id / mentee_id.
+        try:
+            match_doc = self.matches_container.read_item(
+                item=match_id, partition_key="match"
+            )
+        except CosmosResourceNotFoundError:
+            return {
+                "deleted": False,
+                "mentor_id": None,
+                "mentee_id": None,
+                "mentor_updated": False,
+                "mentee_deleted": False,
+            }
+
+        mentor_id = match_doc.get("mentor_id")
+        mentee_id = match_doc.get("mentee_id")
+
+        # 2. Decrement mentor capacity (floor 0). Tolerate missing mentor.
+        mentor_updated = False
+        if mentor_id:
+            try:
+                mentor = await self.get_mentor(mentor_id)
+                if mentor is not None:
+                    mentor.current_mentees = max(0, mentor.current_mentees - 1)
+                    await self.update_mentor(mentor)
+                    mentor_updated = True
+            except Exception:  # pragma: no cover - best-effort cascade
+                import logging
+                logging.getLogger(__name__).exception(
+                    "Failed to decrement mentor %s on match %s deletion",
+                    mentor_id, match_id,
+                )
+
+        # 3. Delete the mentee entirely. Tolerate missing mentee.
+        mentee_deleted = False
+        if mentee_id:
+            try:
+                mentee_deleted = await self.delete_mentee(mentee_id)
+            except Exception:  # pragma: no cover - best-effort cascade
+                import logging
+                logging.getLogger(__name__).exception(
+                    "Failed to delete mentee %s on match %s deletion",
+                    mentee_id, match_id,
+                )
+
+        # 4. Delete the match document.
         try:
             self.matches_container.delete_item(item=match_id, partition_key="match")
+            deleted = True
+        except CosmosResourceNotFoundError:
+            deleted = False
+
+        return {
+            "deleted": deleted,
+            "mentor_id": mentor_id,
+            "mentee_id": mentee_id,
+            "mentor_updated": mentor_updated,
+            "mentee_deleted": mentee_deleted,
+        }
+
+    async def delete_mentee(self, mentee_id: str) -> bool:
+        """Delete a mentee by ID. Returns True if deleted."""
+        try:
+            self.mentees_container.delete_item(item=mentee_id, partition_key="mentee")
             return True
         except CosmosResourceNotFoundError:
             return False
