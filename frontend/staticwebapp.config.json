@@ -13,6 +13,14 @@
       "allowedRoles": ["anonymous"]
     },
     {
+      "route": "/api/just_test",
+      "allowedRoles": ["anonymous"]
+    },
+    {
+      "route": "/api/adminstats",
+      "allowedRoles": ["anonymous"]
+    },
+    {
       "route": "/api/admin_*",
       "allowedRoles": ["authenticated"]
     },

@@ -558,6 +558,21 @@ def admin_matches(req: func.HttpRequest) -> func.HttpResponse:
         )
 
 
+@app.route(route="just_test", methods=["GET"])
+def just_test(req: func.HttpRequest) -> func.HttpResponse:
+    """Test route: underscore present but not admin_ prefix."""
+    return func.HttpResponse(
+        json.dumps({"hello": "from just_test"}),
+        status_code=200, mimetype="application/json",
+    )
+
+
+@app.route(route="adminstats", methods=["GET"])
+def adminstats(req: func.HttpRequest) -> func.HttpResponse:
+    """Test: same code as admin_stats but no underscore. Diagnostic."""
+    return admin_stats(req)
+
+
 @app.route(route="admin_stats", methods=["GET"])
 def admin_stats(req: func.HttpRequest) -> func.HttpResponse:
     """GET /api/admin_stats — dashboard statistics."""
