@@ -33,22 +33,25 @@ export default function AdminDashboard({ userName, onBack, onLogout }: AdminDash
   const loadData = async () => {
     setLoading(true);
     setError(null);
-    try {
-      const [statsRes, mentorsRes, menteesRes, matchesRes] = await Promise.all([
-        fetchAdminStats(),
-        fetchMentors(),
-        fetchMentees(),
-        fetchMatches(),
-      ]);
-      setStats(statsRes);
-      setMentors(mentorsRes.mentors);
-      setMentees(menteesRes.mentees);
-      setMatches(matchesRes.matches);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load data");
-    } finally {
-      setLoading(false);
-    }
+    const results = await Promise.allSettled([
+      fetchAdminStats(),
+      fetchMentors(),
+      fetchMentees(),
+      fetchMatches(),
+    ]);
+    const labels = ["stats", "mentors", "mentees", "matches"];
+    const errors: string[] = [];
+    results.forEach((r, i) => {
+      if (r.status === "rejected") {
+        errors.push(`${labels[i]}: ${r.reason?.message ?? r.reason}`);
+      }
+    });
+    if (results[0].status === "fulfilled") setStats(results[0].value);
+    if (results[1].status === "fulfilled") setMentors(results[1].value.mentors);
+    if (results[2].status === "fulfilled") setMentees(results[2].value.mentees);
+    if (results[3].status === "fulfilled") setMatches(results[3].value.matches);
+    if (errors.length) setError(errors.join(" • "));
+    setLoading(false);
   };
 
   useEffect(() => { loadData(); }, []);
