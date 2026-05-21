@@ -234,6 +234,48 @@ def health(req: func.HttpRequest) -> func.HttpResponse:
     )
 
 
+@app.route(route="whoami", methods=["GET"])
+def whoami(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    GET /api/whoami — TEMPORARY single-segment principal probe.
+    Used to diagnose whether SWA Managed Functions can register
+    multi-segment routes like /api/admin/*.
+    **Remove before going public.**
+    """
+    principal_b64 = req.headers.get("X-MS-CLIENT-PRINCIPAL", "")
+    info: dict = {
+        "route": "whoami (single segment)",
+        "has_principal_header": bool(principal_b64),
+        "principal_id_header": req.headers.get("X-MS-CLIENT-PRINCIPAL-ID", ""),
+        "extracted_email": _get_user_email_from_principal(req),
+        "admin_emails_configured": sorted(ADMIN_EMAILS),
+    }
+    if principal_b64:
+        try:
+            principal = json.loads(base64.b64decode(principal_b64))
+            info["principal"] = {
+                "userId": principal.get("userId"),
+                "userDetails": principal.get("userDetails"),
+                "identityProvider": principal.get("identityProvider"),
+                "userRoles": principal.get("userRoles"),
+                "claim_types": [c.get("typ") for c in principal.get("claims", [])],
+            }
+        except Exception as exc:
+            info["principal_parse_error"] = repr(exc)
+    info["domain_check_passes"] = bool(
+        info["extracted_email"]
+        and info["extracted_email"].lower().endswith(f"@{ALLOWED_DOMAIN}")
+    )
+    info["admin_check_passes"] = (
+        info["extracted_email"].lower() in ADMIN_EMAILS if info["extracted_email"] else False
+    )
+    return func.HttpResponse(
+        json.dumps(info, indent=2, default=str),
+        status_code=200,
+        mimetype="application/json",
+    )
+
+
 @app.route(route="admin/whoami", methods=["GET"])
 def admin_whoami(req: func.HttpRequest) -> func.HttpResponse:
     """
