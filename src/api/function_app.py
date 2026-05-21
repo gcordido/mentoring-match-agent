@@ -276,52 +276,6 @@ def whoami(req: func.HttpRequest) -> func.HttpResponse:
     )
 
 
-@app.route(route="admin/whoami", methods=["GET"])
-def admin_whoami(req: func.HttpRequest) -> func.HttpResponse:
-    """
-    GET /api/admin/whoami — TEMPORARY: shows what the function sees about the
-    authenticated user. Behind SWA auth (authenticated role required) but
-    bypasses _check_domain and _require_admin so we can diagnose why admin
-    calls are failing. **Remove before going public.**
-    """
-    principal_b64 = req.headers.get("X-MS-CLIENT-PRINCIPAL", "")
-    info: dict = {
-        "has_principal_header": bool(principal_b64),
-        "principal_id_header": req.headers.get("X-MS-CLIENT-PRINCIPAL-ID", ""),
-        "extracted_email": _get_user_email_from_principal(req),
-        "admin_emails_configured": sorted(ADMIN_EMAILS),
-    }
-    if principal_b64:
-        try:
-            principal = json.loads(base64.b64decode(principal_b64))
-            info["principal"] = {
-                "userId": principal.get("userId"),
-                "userDetails": principal.get("userDetails"),
-                "identityProvider": principal.get("identityProvider"),
-                "userRoles": principal.get("userRoles"),
-                "claim_types": [c.get("typ") for c in principal.get("claims", [])],
-                "first_few_claim_values": {
-                    c.get("typ", ""): c.get("val", "")
-                    for c in principal.get("claims", [])[:15]
-                    if c.get("typ", "").endswith(("name", "username", "emailaddress", "upn"))
-                },
-            }
-        except Exception as exc:
-            info["principal_parse_error"] = repr(exc)
-    info["domain_check_passes"] = bool(
-        info["extracted_email"]
-        and info["extracted_email"].lower().endswith(f"@{ALLOWED_DOMAIN}")
-    )
-    info["admin_check_passes"] = (
-        info["extracted_email"].lower() in ADMIN_EMAILS if info["extracted_email"] else False
-    )
-    return func.HttpResponse(
-        json.dumps(info, indent=2, default=str),
-        status_code=200,
-        mimetype="application/json",
-    )
-
-
 @app.route(route="diag", methods=["GET"])
 def diag(req: func.HttpRequest) -> func.HttpResponse:
     """
@@ -402,15 +356,15 @@ def diag(req: func.HttpRequest) -> func.HttpResponse:
 # Admin endpoints
 # ---------------------------------------------------------------------------
 
-@app.route(route="admin/mentors", methods=["GET", "POST"])
+@app.route(route="admin_mentors", methods=["GET", "POST"])
 def admin_mentors(req: func.HttpRequest) -> func.HttpResponse:
     """
-    GET  /api/admin/mentors — list all mentors.
-    POST /api/admin/mentors — add or update a mentor.
+    GET  /api/admin_mentors — list all mentors.
+    POST /api/admin_mentors — add or update a mentor.
 
-    Both methods share a route because the Python v2 Functions worker
-    does not reliably dispatch when two separate functions register the
-    same route with different methods.
+    NOTE: route is single-segment (`admin_mentors`, not `admin/mentors`)
+    because SWA Managed Functions on Python v2 fails to register
+    multi-segment routes.
     """
     denied = _check_domain(req)
     if denied:
@@ -500,9 +454,9 @@ def admin_mentors(req: func.HttpRequest) -> func.HttpResponse:
         )
 
 
-@app.route(route="admin/mentees", methods=["GET"])
+@app.route(route="admin_mentees", methods=["GET"])
 def admin_list_mentees(req: func.HttpRequest) -> func.HttpResponse:
-    """GET /api/admin/mentees — list all mentees."""
+    """GET /api/admin_mentees — list all mentees."""
     denied = _check_domain(req)
     if denied:
         return denied
@@ -532,9 +486,15 @@ def admin_list_mentees(req: func.HttpRequest) -> func.HttpResponse:
         )
 
 
-@app.route(route="admin/matches", methods=["GET"])
-def admin_list_matches(req: func.HttpRequest) -> func.HttpResponse:
-    """GET /api/admin/matches — list all matches."""
+@app.route(route="admin_matches", methods=["GET", "DELETE"])
+def admin_matches(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    GET    /api/admin_matches               — list all matches.
+    DELETE /api/admin_matches?match_id=...  — delete a match.
+
+    `match_id` is passed as a query parameter (not a path segment) so
+    the route remains single-segment.
+    """
     denied = _check_domain(req)
     if denied:
         return denied
@@ -545,42 +505,30 @@ def admin_list_matches(req: func.HttpRequest) -> func.HttpResponse:
     if admin_error:
         return admin_error
 
-    try:
-        import asyncio
-        repo = _load_repository()
-        matches = asyncio.run(repo.get_all_matches())
-        data = [m.model_dump(mode="json") for m in matches]
-        return func.HttpResponse(
-            json.dumps({"matches": data, "count": len(data)}, default=_json_default),
-            status_code=200,
-            mimetype="application/json",
-        )
-    except Exception as exc:
-        logger.exception("Error listing matches: %s", exc)
-        return func.HttpResponse(
-            json.dumps({"error": "Failed to retrieve matches"}),
-            status_code=500,
-            mimetype="application/json",
-        )
+    if req.method == "GET":
+        try:
+            import asyncio
+            repo = _load_repository()
+            matches = asyncio.run(repo.get_all_matches())
+            data = [m.model_dump(mode="json") for m in matches]
+            return func.HttpResponse(
+                json.dumps({"matches": data, "count": len(data)}, default=_json_default),
+                status_code=200,
+                mimetype="application/json",
+            )
+        except Exception as exc:
+            logger.exception("Error listing matches: %s", exc)
+            return func.HttpResponse(
+                json.dumps({"error": "Failed to retrieve matches"}),
+                status_code=500,
+                mimetype="application/json",
+            )
 
-
-@app.route(route="admin/matches/{match_id}", methods=["DELETE"])
-def admin_delete_match(req: func.HttpRequest) -> func.HttpResponse:
-    """DELETE /api/admin/matches/{match_id} — delete a match."""
-    denied = _check_domain(req)
-    if denied:
-        return denied
-    _, auth_error = _require_auth(req)
-    if auth_error:
-        return auth_error
-    admin_error = _require_admin(req)
-    if admin_error:
-        return admin_error
-
-    match_id = req.route_params.get("match_id")
+    # DELETE
+    match_id = req.params.get("match_id")
     if not match_id:
         return func.HttpResponse(
-            json.dumps({"error": "match_id is required"}),
+            json.dumps({"error": "match_id query parameter is required"}),
             status_code=400,
             mimetype="application/json",
         )
@@ -610,9 +558,9 @@ def admin_delete_match(req: func.HttpRequest) -> func.HttpResponse:
         )
 
 
-@app.route(route="admin/stats", methods=["GET"])
+@app.route(route="admin_stats", methods=["GET"])
 def admin_stats(req: func.HttpRequest) -> func.HttpResponse:
-    """GET /api/admin/stats — dashboard statistics."""
+    """GET /api/admin_stats — dashboard statistics."""
     denied = _check_domain(req)
     if denied:
         return denied

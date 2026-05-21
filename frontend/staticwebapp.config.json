@@ -13,7 +13,7 @@
       "allowedRoles": ["anonymous"]
     },
     {
-      "route": "/api/admin/*",
+      "route": "/api/admin_*",
       "allowedRoles": ["authenticated"]
     },
     {
