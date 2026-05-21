@@ -356,15 +356,17 @@ def diag(req: func.HttpRequest) -> func.HttpResponse:
 # Admin endpoints
 # ---------------------------------------------------------------------------
 
-@app.route(route="admin_mentors", methods=["GET", "POST"])
-def admin_mentors(req: func.HttpRequest) -> func.HttpResponse:
+@app.route(route="dash_mentors", methods=["GET", "POST"])
+def dash_mentors(req: func.HttpRequest) -> func.HttpResponse:
     """
-    GET  /api/admin_mentors — list all mentors.
-    POST /api/admin_mentors — add or update a mentor.
+    GET  /api/dash_mentors — list all mentors.
+    POST /api/dash_mentors — add or update a mentor.
 
-    NOTE: route is single-segment (`admin_mentors`, not `admin/mentors`)
-    because SWA Managed Functions on Python v2 fails to register
-    multi-segment routes.
+    NOTE: routes use the `dash_` prefix (not `admin_`) because SWA
+    Managed Functions on Python v2 won't register routes/function
+    names starting with `admin` — they collide with the Functions
+    host's reserved `/admin/*` management endpoints. Discovered
+    empirically: route `admx` registers fine, `adminx` 404s.
     """
     denied = _check_domain(req)
     if denied:
@@ -454,9 +456,9 @@ def admin_mentors(req: func.HttpRequest) -> func.HttpResponse:
         )
 
 
-@app.route(route="admin_mentees", methods=["GET"])
-def admin_list_mentees(req: func.HttpRequest) -> func.HttpResponse:
-    """GET /api/admin_mentees — list all mentees."""
+@app.route(route="dash_mentees", methods=["GET"])
+def dash_mentees(req: func.HttpRequest) -> func.HttpResponse:
+    """GET /api/dash_mentees — list all mentees."""
     denied = _check_domain(req)
     if denied:
         return denied
@@ -486,11 +488,11 @@ def admin_list_mentees(req: func.HttpRequest) -> func.HttpResponse:
         )
 
 
-@app.route(route="admin_matches", methods=["GET", "DELETE"])
-def admin_matches(req: func.HttpRequest) -> func.HttpResponse:
+@app.route(route="dash_matches", methods=["GET", "DELETE"])
+def dash_matches(req: func.HttpRequest) -> func.HttpResponse:
     """
-    GET    /api/admin_matches               — list all matches.
-    DELETE /api/admin_matches?match_id=...  — delete a match.
+    GET    /api/dash_matches               — list all matches.
+    DELETE /api/dash_matches?match_id=...  — delete a match.
 
     `match_id` is passed as a query parameter (not a path segment) so
     the route remains single-segment.
@@ -558,51 +560,9 @@ def admin_matches(req: func.HttpRequest) -> func.HttpResponse:
         )
 
 
-@app.route(route="xyzstats", methods=["GET"])
-def xyzstats(req: func.HttpRequest) -> func.HttpResponse:
-    """Test: differs from adminstats only by 'admin' substring."""
-    return func.HttpResponse(
-        json.dumps({"hello": "xyzstats"}),
-        status_code=200, mimetype="application/json",
-    )
-
-
-@app.route(route="admx", methods=["GET"])
-def admx(req: func.HttpRequest) -> func.HttpResponse:
-    """Test: 'adm' prefix, no 'admin' substring."""
-    return func.HttpResponse(
-        json.dumps({"hello": "admx"}),
-        status_code=200, mimetype="application/json",
-    )
-
-
-@app.route(route="adminx", methods=["GET"])
-def adminx(req: func.HttpRequest) -> func.HttpResponse:
-    """Test: 'admin' prefix exactly."""
-    return func.HttpResponse(
-        json.dumps({"hello": "adminx"}),
-        status_code=200, mimetype="application/json",
-    )
-
-
-@app.route(route="just_test", methods=["GET"])
-def just_test(req: func.HttpRequest) -> func.HttpResponse:
-    """Test route: underscore present but not admin_ prefix."""
-    return func.HttpResponse(
-        json.dumps({"hello": "from just_test"}),
-        status_code=200, mimetype="application/json",
-    )
-
-
-@app.route(route="adminstats", methods=["GET"])
-def adminstats(req: func.HttpRequest) -> func.HttpResponse:
-    """Test: same code as admin_stats but no underscore. Diagnostic."""
-    return admin_stats(req)
-
-
-@app.route(route="admin_stats", methods=["GET"])
-def admin_stats(req: func.HttpRequest) -> func.HttpResponse:
-    """GET /api/admin_stats — dashboard statistics."""
+@app.route(route="dash_stats", methods=["GET"])
+def dash_stats(req: func.HttpRequest) -> func.HttpResponse:
+    """GET /api/dash_stats — dashboard statistics."""
     denied = _check_domain(req)
     if denied:
         return denied

@@ -18,7 +18,7 @@ Set the `ADMIN_EMAILS` environment variable in Azure Static Web Apps app setting
 ADMIN_EMAILS=admin1@microsoft.com,admin2@microsoft.com
 ```
 
-Multiple emails are comma-separated. Only these users can access `/api/admin_*` endpoints.
+Multiple emails are comma-separated. Only these users can access `/api/dash_*` endpoints.
 
 ## Dashboard Tabs
 
@@ -33,7 +33,7 @@ Displays key metrics:
 ### Mentors
 Table of all registered mentors showing name, team, location, business function, and capacity (current/max mentees).
 
-Mentors are added via the external intake form or through the `POST /api/admin_mentors` API endpoint.
+Mentors are added via the external intake form or through the `POST /api/dash_mentors` API endpoint.
 
 ### Mentees
 Table of all mentees with their match status:
@@ -50,19 +50,19 @@ All admin endpoints require authentication and admin role (`ADMIN_EMAILS`).
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/admin_stats` | Program statistics |
-| GET | `/api/admin_mentors` | List all mentors |
-| POST | `/api/admin_mentors` | Add a new mentor |
-| GET | `/api/admin_mentees` | List all mentees |
-| GET | `/api/admin_matches` | List all matches |
-| DELETE | `/api/admin_matches?match_id={id}` | Delete a match |
+| GET | `/api/dash_stats` | Program statistics |
+| GET | `/api/dash_mentors` | List all mentors |
+| POST | `/api/dash_mentors` | Add a new mentor |
+| GET | `/api/dash_mentees` | List all mentees |
+| GET | `/api/dash_matches` | List all matches |
+| DELETE | `/api/dash_matches?match_id={id}` | Delete a match |
 
-> NOTE: Routes use single-segment paths (e.g. `admin_stats` not `admin/stats`) because SWA Managed Functions on the Python v2 model doesn't reliably register multi-segment routes.
+> NOTE: Routes use the `dash_` prefix (e.g. `dash_stats` not `admin_stats`) because SWA Managed Functions on the Python v2 model does NOT register any function whose route or name starts with `admin` — those collide with the Functions host's reserved `/admin/*` management endpoints. Verified empirically: `admx` registers fine, `adminx` returns 404.
 
 ### Adding a Mentor via API
 
 ```bash
-curl -X POST https://<your-app>.azurestaticapps.net/api/admin_mentors \
+curl -X POST https://<your-app>.azurestaticapps.net/api/dash_mentors \
   -H "Content-Type: application/json" \
   -d '{
     "name": "Maria Garcia",

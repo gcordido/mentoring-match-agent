@@ -87,7 +87,7 @@ export async function resetConversation(
 // Admin API
 
 async function adminFetch<T>(path: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}/admin_${path}`, options);
+  const res = await fetch(`${API_BASE}/dash_${path}`, options);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.error || `Request failed: ${res.status}`);
