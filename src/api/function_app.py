@@ -558,6 +558,33 @@ def admin_matches(req: func.HttpRequest) -> func.HttpResponse:
         )
 
 
+@app.route(route="xyzstats", methods=["GET"])
+def xyzstats(req: func.HttpRequest) -> func.HttpResponse:
+    """Test: differs from adminstats only by 'admin' substring."""
+    return func.HttpResponse(
+        json.dumps({"hello": "xyzstats"}),
+        status_code=200, mimetype="application/json",
+    )
+
+
+@app.route(route="admx", methods=["GET"])
+def admx(req: func.HttpRequest) -> func.HttpResponse:
+    """Test: 'adm' prefix, no 'admin' substring."""
+    return func.HttpResponse(
+        json.dumps({"hello": "admx"}),
+        status_code=200, mimetype="application/json",
+    )
+
+
+@app.route(route="adminx", methods=["GET"])
+def adminx(req: func.HttpRequest) -> func.HttpResponse:
+    """Test: 'admin' prefix exactly."""
+    return func.HttpResponse(
+        json.dumps({"hello": "adminx"}),
+        status_code=200, mimetype="application/json",
+    )
+
+
 @app.route(route="just_test", methods=["GET"])
 def just_test(req: func.HttpRequest) -> func.HttpResponse:
     """Test route: underscore present but not admin_ prefix."""

@@ -21,6 +21,18 @@
       "allowedRoles": ["anonymous"]
     },
     {
+      "route": "/api/xyzstats",
+      "allowedRoles": ["anonymous"]
+    },
+    {
+      "route": "/api/admx",
+      "allowedRoles": ["anonymous"]
+    },
+    {
+      "route": "/api/adminx",
+      "allowedRoles": ["anonymous"]
+    },
+    {
       "route": "/api/admin_*",
       "allowedRoles": ["authenticated"]
     },
