@@ -1,10 +1,10 @@
 # Mentoring Match Agent - Progress Document
 
-> **Last Updated:** 2026-05-20T14:15:00-07:00
+> **Last Updated:** 2026-05-20T15:30:00-07:00
 > **Project Location:** `/Users/gcordido/Local Documents/Projects/2026/mentoring-match-agent`
 > **GitHub Repo:** https://github.com/gcordido/mentoring-match-agent (private)
 > **Live URL:** https://agreeable-sky-04ee0710f.7.azurestaticapps.net
-> **Issues:** 6 open issues (11 closed via code review + consolidation + seed completion)
+> **Issues:** 2 open / 25 closed
 
 ---
 
@@ -32,6 +32,9 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 | 2026-05-14 | Migrated infra to new Foundry resource types | Replaced separate OpenAI + ML Hub/Project (`MachineLearningServices/workspaces`) with unified `CognitiveServices/accounts` (kind: AIServices, allowProjectManagement: true) + `/projects`. Deleted `openai.bicep`; single Foundry resource hosts both models and projects. |
 | 2026-05-14 | Re-provisioned all Azure resources in `rg-mentoring` | Subscription transferred to new tenant (`edca8f7b`). Created new resource group, Foundry resource (`mentoring-match-foundry`), project, Cosmos DB, SWA. Re-deployed app via `azd deploy`. |
 | 2026-05-14 | Ported RAI content safety policy to Foundry module | `mentoring-match-strict` policy (medium severity filters, prompt shield, XPIA, profanity) now in `aifoundry.bicep` |
+| 2026-05-19 | Service-auth split from EasyAuth | `AZURE_CLIENT_ID`/`_SECRET` reserved for SWA user sign-in (bot app `91abd902-...`); new SP `mentoring-match-swa-sp` (`e3798706-...`) for Foundry/Cosmos via `AZURE_AI_SP_*` env vars. SWA Managed Functions can't acquire managed identity tokens (sandboxed runtime), hence SP. |
+| 2026-05-20 | `CosmosRepository` honours `AZURE_AI_SP_*` | Mirrors orchestrator auth so writes (e.g., `save_mentee_profile`) succeed in production. |
+| 2026-05-20 | Consent classifier hardened + confirmation gate before matching | Multi-word phrases ("sure thing", "no thanks") now match; LLM fallback no longer truncates "UNCLEAR". Profile→matching transition now prompts for explicit confirmation before the matching agent runs. |
 
 ---
 
@@ -152,53 +155,56 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 
 ## Pending Tasks 🔲
 
-### Phase 2: Testing
-| Task | Priority | Blocked By | Issue | Notes |
-|------|----------|------------|-------|-------|
-| Update tests for Foundry agents | Medium | - | [#7](https://github.com/gcordido/mentoring-match-agent/issues/7) | Need tests for tools.py (get_available_mentors, save_mentee_profile, create_match, get_mentor_details) |
-| End-to-end conversation test | **High** | — (unblocked 2026-05-18) | [#9](https://github.com/gcordido/mentoring-match-agent/issues/9) | Full SWA flow: login → consent → profile → match. 91 real mentors in Cosmos. |
+### Open Issues
+| Issue | Priority | Notes |
+|-------|----------|-------|
+| [#20](https://github.com/gcordido/mentoring-match-agent/issues/20) Epic: Configurable matching platform | Low | Not started. Multi-program config (mentoring / coffee-chat / networking), Jinja2 prompts, configurable weights & pre-filters. Largest remaining piece of work. |
+| [#31](https://github.com/gcordido/mentoring-match-agent/issues/31) Content handling for consent responses | Medium | Partially addressed 2026-05-20 (multi-word phrases, robust LLM fallback). Remaining: Azure AI Content Safety for hostile input, broader multilingual support, emoji-only handling. |
 
-### Phase 3: Documentation
-| Task | Priority | Blocked By | Issue | Notes |
-|------|----------|------------|-------|-------|
-| Create admin documentation | Low | Testing complete | [#14](https://github.com/gcordido/mentoring-match-agent/issues/14) | How to manage mentors, view matches, reset sessions |
-| Create user guide | Low | Testing complete | [#15](https://github.com/gcordido/mentoring-match-agent/issues/15) | For mentees — conversation walkthrough, FAQ |
-
-### Phase 4: Future Enhancements
-| Task | Priority | Blocked By | Issue | Notes |
-|------|----------|------------|-------|-------|
-| Email notifications on match | **High** | Auth policy | — | `feature/email-notifications` branch — EmailNotificationService built, sends via Graph API `/me/sendMail`. Blocked: Microsoft corporate tenant blocks device code flow; need Outlook MCP or app registration in corporate tenant. |
-| Configurable matching platform | Low | E2E working | [#20](https://github.com/gcordido/mentoring-match-agent/issues/20) | Epic: config-driven profiles, Jinja2 prompts, multiple matching modes. Not started. |
-| Build admin dashboard | Low | E2E working | [#27](https://github.com/gcordido/mentoring-match-agent/issues/27) | Admin API + frontend for managing matches, mentors, mentees. Not started. |
+### Untracked Follow-ups
+| Task | Priority | Notes |
+|------|----------|-------|
+| Email notifications on match | High | `feature/email-notifications` branch has `EmailNotificationService` built (Graph `/me/sendMail`). Blocked: corporate tenant blocks device code; need Outlook MCP or in-tenant app reg. |
+| Remove `/api/diag` endpoint | **High** (pre-public) | Leaks env-var presence + stack traces. See `src/api/function_app.py`. |
+| Rotate SP secret `e3798706-...` | High | Secret was emitted in tool output during 2026-05-19 troubleshooting. |
+| Restore `azd provision` cleanly | Medium | `AZURE_AI_SP_*` + `AZURE_CLIENT_ID/SECRET` are currently set imperatively via `az staticwebapp appsettings set`. Bicep/azd hook should set them so a clean re-provision works. |
 
 ### Closed Issues (Verified ✅)
-| Issue | Status | Notes |
+| Issue | Closed | Notes |
 |-------|--------|-------|
-| [#1](https://github.com/gcordido/mentoring-match-agent/issues/1) azd init | ✅ Closed | Completed 2026-02-04 |
-| [#2](https://github.com/gcordido/mentoring-match-agent/issues/2) azd up | ✅ Closed | All resources deployed |
-| [#3](https://github.com/gcordido/mentoring-match-agent/issues/3) Entra ID registration | ✅ Closed | App registered |
-| [#4](https://github.com/gcordido/mentoring-match-agent/issues/4) .env credentials | ✅ Closed | All values populated |
-| [#5](https://github.com/gcordido/mentoring-match-agent/issues/5) Seed mentors | ✅ Closed | Duplicate of #18 |
-| [#6](https://github.com/gcordido/mentoring-match-agent/issues/6) Verify containers | ✅ Closed | Containers exist in Cosmos DB |
-| [#8](https://github.com/gcordido/mentoring-match-agent/issues/8) Bot Emulator test | ✅ Closed | Superseded by SWA architecture |
-| [#10-13](https://github.com/gcordido/mentoring-match-agent/issues/10) Teams integration | ✅ Closed | Superseded by SWA architecture |
-| [#16](https://github.com/gcordido/mentoring-match-agent/issues/16) Remove legacy code | ✅ Closed | Legacy agent files removed |
-| [#17](https://github.com/gcordido/mentoring-match-agent/issues/17) SDK migration | ✅ Closed | Migrated to azure-ai-agents |
-| [#18](https://github.com/gcordido/mentoring-match-agent/issues/18) Seed mentors | ✅ Closed | 91 real mentors loaded from SOMOS CSV on 2026-05-18 |
-| [#19](https://github.com/gcordido/mentoring-match-agent/issues/19) SWA e2e test | ✅ Closed | Consolidated into #9 |
-| [#21](https://github.com/gcordido/mentoring-match-agent/issues/21) Content Safety | ✅ Closed | Handled at OpenAI deployment level |
-| [#22](https://github.com/gcordido/mentoring-match-agent/issues/22) Polling timeout | ✅ Closed | 90s timeout + run cancellation |
-| [#23](https://github.com/gcordido/mentoring-match-agent/issues/23) Prompt injection | ✅ Closed | `_INJECTION_GUARD` on all prompts |
-| [#24](https://github.com/gcordido/mentoring-match-agent/issues/24) Mentee ID passing | ✅ Closed | Explicit context injection |
-| [#25](https://github.com/gcordido/mentoring-match-agent/issues/25) Anonymous fallback | ✅ Closed | Returns 401 without auth |
+| [#1](https://github.com/gcordido/mentoring-match-agent/issues/1) azd init | 2026-02-04 | |
+| [#2](https://github.com/gcordido/mentoring-match-agent/issues/2) azd up | — | All resources deployed |
+| [#3](https://github.com/gcordido/mentoring-match-agent/issues/3) Entra ID registration | — | |
+| [#4](https://github.com/gcordido/mentoring-match-agent/issues/4) .env credentials | — | |
+| [#5](https://github.com/gcordido/mentoring-match-agent/issues/5) Seed mentors | — | Duplicate of #18 |
+| [#6](https://github.com/gcordido/mentoring-match-agent/issues/6) Verify containers | — | |
+| [#7](https://github.com/gcordido/mentoring-match-agent/issues/7) Update tests for Foundry agents | 2026-05-20 | 60 tests passing across `test_tools.py`, `test_orchestrator.py`, `test_api.py` |
+| [#8](https://github.com/gcordido/mentoring-match-agent/issues/8) Bot Emulator test | — | Superseded by SWA architecture |
+| [#9](https://github.com/gcordido/mentoring-match-agent/issues/9) End-to-end conversation test | 2026-05-20 | Full SWA flow verified in production: login → consent → profile → confirmation → match |
+| [#10-13](https://github.com/gcordido/mentoring-match-agent/issues/10) Teams integration | — | Superseded by SWA architecture |
+| [#14](https://github.com/gcordido/mentoring-match-agent/issues/14) Admin documentation | 2026-05-20 | `docs/admin-guide.md` |
+| [#15](https://github.com/gcordido/mentoring-match-agent/issues/15) User guide for mentees | 2026-05-20 | `docs/user-guide.md` |
+| [#16](https://github.com/gcordido/mentoring-match-agent/issues/16) Remove legacy code | — | |
+| [#17](https://github.com/gcordido/mentoring-match-agent/issues/17) SDK migration | — | `azure-ai-agents` 1.0.0+ |
+| [#18](https://github.com/gcordido/mentoring-match-agent/issues/18) Seed real mentors | 2026-05-18 | 91 SOMOS/HOLA mentors |
+| [#19](https://github.com/gcordido/mentoring-match-agent/issues/19) SWA e2e test | — | Consolidated into #9 |
+| [#21](https://github.com/gcordido/mentoring-match-agent/issues/21) Content Safety | — | Handled at OpenAI deployment level |
+| [#22](https://github.com/gcordido/mentoring-match-agent/issues/22) Polling timeout | — | 90s timeout + run cancellation |
+| [#23](https://github.com/gcordido/mentoring-match-agent/issues/23) Prompt injection | — | `_INJECTION_GUARD` on all prompts |
+| [#24](https://github.com/gcordido/mentoring-match-agent/issues/24) Mentee ID passing | — | Explicit context injection |
+| [#25](https://github.com/gcordido/mentoring-match-agent/issues/25) Anonymous fallback | — | Returns 401 without auth |
+| [#27](https://github.com/gcordido/mentoring-match-agent/issues/27) Admin dashboard | 2026-05-20 | `/api/admin/{mentors,mentees,matches,stats}` + frontend |
 
 ---
 
 ## Next Immediate Action
 
-**End-to-end conversation test (#9)** — Cosmos now has 91 real SOMOS/HOLA mentors. Walk the full SWA flow (login → consent → profile → match) at `https://agreeable-sky-04ee0710f.7.azurestaticapps.net` and confirm the matching agent returns a sensible mentor for a test mentee profile.
+**Pre-public hardening:**
+1. Remove `/api/diag` debug endpoint from `src/api/function_app.py`.
+2. Rotate the SP secret for `mentoring-match-swa-sp` (`e3798706-...`) and update `AZURE_AI_SP_CLIENT_SECRET` on the SWA.
+3. Bake `AZURE_AI_SP_*` and EasyAuth credentials into Bicep / azd post-provision hook so `azd up` from scratch produces a working deployment without manual `az staticwebapp appsettings set`.
 
-**Email notifications** — `feature/email-notifications` branch has the code ready but needs an auth approach that works with the Microsoft corporate tenant. Next step: explore `@softeria/ms-365-mcp-server` (Outlook MCP) which has a pre-registered app that may bypass Conditional Access policies.
+**Then:** Tackle [#31](https://github.com/gcordido/mentoring-match-agent/issues/31) (content safety for consent inputs) or kick off [#20](https://github.com/gcordido/mentoring-match-agent/issues/20) (configurable matching platform epic).
 
 ---
 

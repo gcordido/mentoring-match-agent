@@ -258,6 +258,7 @@ def diag(req: func.HttpRequest) -> func.HttpResponse:
             "MSI_ENDPOINT": bool(os.environ.get("MSI_ENDPOINT")),
             "IDENTITY_ENDPOINT": bool(os.environ.get("IDENTITY_ENDPOINT")),
             "WEBSITE_INSTANCE_ID": bool(os.environ.get("WEBSITE_INSTANCE_ID")),
+            "ADMIN_EMAILS_count": len(ADMIN_EMAILS),
         },
     }
     try:
@@ -272,6 +273,36 @@ def diag(req: func.HttpRequest) -> func.HttpResponse:
     except Exception as exc:
         info["orchestrator_init_error"] = repr(exc)
         info["orchestrator_init_trace"] = traceback.format_exc()
+
+    # Exercise admin data path
+    try:
+        import asyncio
+        repo = _load_repository()
+        info["repo_init"] = "ok"
+        try:
+            mentors = asyncio.run(repo.get_all_mentors())
+            info["mentors_count"] = len(mentors)
+            if mentors:
+                info["mentors_sample_dump"] = mentors[0].model_dump(mode="json")
+        except Exception as exc:
+            info["mentors_error"] = repr(exc)
+            info["mentors_trace"] = traceback.format_exc()
+        try:
+            mentees = asyncio.run(repo.get_all_mentees())
+            info["mentees_count"] = len(mentees)
+        except Exception as exc:
+            info["mentees_error"] = repr(exc)
+            info["mentees_trace"] = traceback.format_exc()
+        try:
+            matches = asyncio.run(repo.get_all_matches())
+            info["matches_count"] = len(matches)
+        except Exception as exc:
+            info["matches_error"] = repr(exc)
+            info["matches_trace"] = traceback.format_exc()
+    except Exception as exc:
+        info["repo_init_error"] = repr(exc)
+        info["repo_init_trace"] = traceback.format_exc()
+
     return func.HttpResponse(
         json.dumps(info, indent=2, default=str),
         status_code=200,
@@ -283,9 +314,16 @@ def diag(req: func.HttpRequest) -> func.HttpResponse:
 # Admin endpoints
 # ---------------------------------------------------------------------------
 
-@app.route(route="admin/mentors", methods=["GET"])
-def admin_list_mentors(req: func.HttpRequest) -> func.HttpResponse:
-    """GET /api/admin/mentors — list all mentors."""
+@app.route(route="admin/mentors", methods=["GET", "POST"])
+def admin_mentors(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    GET  /api/admin/mentors — list all mentors.
+    POST /api/admin/mentors — add or update a mentor.
+
+    Both methods share a route because the Python v2 Functions worker
+    does not reliably dispatch when two separate functions register the
+    same route with different methods.
+    """
     denied = _check_domain(req)
     if denied:
         return denied
@@ -296,38 +334,26 @@ def admin_list_mentors(req: func.HttpRequest) -> func.HttpResponse:
     if admin_error:
         return admin_error
 
-    try:
-        import asyncio
-        repo = _load_repository()
-        mentors = asyncio.run(repo.get_all_mentors())
-        data = [m.model_dump(mode="json") for m in mentors]
-        return func.HttpResponse(
-            json.dumps({"mentors": data, "count": len(data)}, default=_json_default),
-            status_code=200,
-            mimetype="application/json",
-        )
-    except Exception as exc:
-        logger.exception("Error listing mentors: %s", exc)
-        return func.HttpResponse(
-            json.dumps({"error": "Failed to retrieve mentors"}),
-            status_code=500,
-            mimetype="application/json",
-        )
+    if req.method == "GET":
+        try:
+            import asyncio
+            repo = _load_repository()
+            mentors = asyncio.run(repo.get_all_mentors())
+            data = [m.model_dump(mode="json") for m in mentors]
+            return func.HttpResponse(
+                json.dumps({"mentors": data, "count": len(data)}, default=_json_default),
+                status_code=200,
+                mimetype="application/json",
+            )
+        except Exception as exc:
+            logger.exception("Error listing mentors: %s", exc)
+            return func.HttpResponse(
+                json.dumps({"error": "Failed to retrieve mentors"}),
+                status_code=500,
+                mimetype="application/json",
+            )
 
-
-@app.route(route="admin/mentors", methods=["POST"])
-def admin_create_mentor(req: func.HttpRequest) -> func.HttpResponse:
-    """POST /api/admin/mentors — add or update a mentor."""
-    denied = _check_domain(req)
-    if denied:
-        return denied
-    _, auth_error = _require_auth(req)
-    if auth_error:
-        return auth_error
-    admin_error = _require_admin(req)
-    if admin_error:
-        return admin_error
-
+    # POST
     try:
         body = req.get_json()
     except ValueError:
