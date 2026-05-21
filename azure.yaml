@@ -1,3 +1,7 @@
+# IMPORTANT: the `prepackage` hook below is mirrored verbatim in
+# .github/workflows/deploy-swa.yml so `azd deploy` (local) and the
+# GitHub Actions pipeline produce identical bundles. If you change
+# the packaging here, mirror the change in the workflow.
 name: mentoring-match-agent
 metadata:
   template: mentoring-match-agent@0.1.0

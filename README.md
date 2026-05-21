@@ -54,6 +54,29 @@ azd up
 python scripts/provision_agents.py
 ```
 
+## Continuous Deployment
+
+Pushes to `main` automatically deploy to the existing Azure Static Web App via
+[`.github/workflows/deploy-swa.yml`](.github/workflows/deploy-swa.yml). The
+workflow mirrors the `prepackage` hook in [`azure.yaml`](azure.yaml) so the
+bundle is identical to a local `azd deploy`.
+
+**One-time setup:** add a repository secret named
+`AZURE_STATIC_WEB_APPS_API_TOKEN` containing the SWA deployment token. Fetch
+the token with:
+
+```bash
+az staticwebapp secrets list \
+  --name <STATIC_WEB_APP_NAME> \
+  --resource-group rg-mentoring \
+  --query properties.apiKey -o tsv
+```
+
+Then add it under **Settings → Secrets and variables → Actions → New
+repository secret**. Pull requests against `main` run a build-only sanity
+check; merges deploy to production. Local `azd deploy` continues to work for
+ad-hoc deploys.
+
 ## Project Structure
 
 ```

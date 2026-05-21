@@ -1,0 +1,110 @@
+# Auto-deploy to Azure Static Web App on push to main.
+#
+# IMPORTANT: the "Package" step below intentionally mirrors the
+# `prepackage` hook in /azure.yaml so local `azd deploy` and this
+# workflow produce identical bundles. If you change packaging here,
+# mirror the change there (and vice-versa).
+#
+# Required repo secret:
+#   AZURE_STATIC_WEB_APPS_API_TOKEN  (fetch with:
+#     az staticwebapp secrets list --name <STATIC_WEB_APP_NAME> \
+#       --resource-group rg-mentoring --query properties.apiKey -o tsv)
+
+name: Deploy to Azure Static Web App
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, closed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write  # so the SWA action can comment on PRs
+
+jobs:
+  build-and-deploy:
+    name: Build & Deploy
+    if: github.event_name != 'pull_request' || github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+          lfs: false
+
+      - name: Setup Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Package (mirrors azure.yaml prepackage hook)
+        run: |
+          set -euo pipefail
+
+          rm -rf deploy
+          mkdir -p deploy/api
+
+          # Frontend build output
+          cp -r frontend/dist/* deploy/
+
+          # SWA config (must be in app root)
+          cp frontend/staticwebapp.config.json deploy/
+
+          # API code
+          cp src/api/function_app.py deploy/api/
+          cp src/api/orchestrator_factory.py deploy/api/
+          cp src/api/host.json deploy/api/
+          cp src/api/requirements.txt deploy/api/
+
+          # API dependencies (internal packages)
+          cp -r src/foundry_agents deploy/api/foundry_agents
+          cp -r src/data deploy/api/data
+
+          # Pre-install Python packages for Linux (SWA runs on Linux x86_64)
+          python3 -m pip install -r src/api/requirements.txt \
+            --target deploy/api/.python_packages/lib/site-packages \
+            --platform manylinux2014_x86_64 \
+            --implementation cp \
+            --python-version 3.11 \
+            --only-binary=:all: \
+            --quiet
+
+      - name: Deploy to Static Web App
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          action: upload
+          app_location: deploy
+          output_location: ''
+          api_location: deploy/api
+          skip_app_build: true
+          skip_api_build: true
+
+  close_pull_request:
+    name: Close PR preview
+    if: github.event_name == 'pull_request' && github.event.action == 'closed'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Close preview environment
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
+          action: close
