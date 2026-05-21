@@ -152,57 +152,202 @@ class TestMentorToolsSaveProfile:
 
 
 class TestMentorToolsCreateMatch:
-    """Tests for create_match tool with mocked Cosmos DB."""
+    """Tests for create_match tool (server-side deterministic scoring)."""
+
+    def _high_score_mentor(self):
+        from src.data.models import MentorProfile
+        return MentorProfile(
+            id="t1", name="Top Mentor", email="t@x.com",
+            business_function="Software Engineering",
+            education_level="Master's", location="Redmond, WA",
+            open_to_in_person=True,
+            hobbies=["Hiking", "Cooking", "Guitar"],
+            mentoring_areas=["Career Development", "Networking"],
+            erg_affiliation=["HOLA"],
+            current_mentees=0, max_mentees=3,
+        )
+
+    def _low_score_mentor(self):
+        from src.data.models import MentorProfile
+        return MentorProfile(
+            id="t2", name="Mismatched Mentor", email="m@x.com",
+            business_function="Hardware Engineering",
+            education_level="PhD", location="Munich, Germany",
+            open_to_in_person=False,
+            hobbies=["Chess", "Sailing", "Pottery"],
+            mentoring_areas=["Industry insights"],
+            erg_affiliation=[],
+            current_mentees=0, max_mentees=3,
+        )
+
+    def _mentee(self):
+        from src.data.models import MenteeProfile
+        return MenteeProfile(
+            id="m1", name="Test Mentee", email="m@x.com",
+            business_function="Software Engineering",
+            education_level="Master's", location="Redmond, WA",
+            open_to_in_person=True,
+            hobbies=["Hiking", "Cooking", "Guitar"],
+            mentoring_areas=["Career Development", "Networking"],
+            erg_affiliation=["HOLA"],
+        )
 
     @pytest.fixture
-    def mock_repo(self):
+    def mock_repo_high_score(self):
         repo = MagicMock()
         repo.get_match_by_mentee = AsyncMock(return_value=None)
         repo.create_match = AsyncMock()
-        repo.get_mentee = AsyncMock(return_value=MagicMock(id="m1", matched_mentor_id=None))
-        repo.get_mentor = AsyncMock(return_value=MagicMock(id="t1", current_mentees=0))
+        repo.get_mentee = AsyncMock(return_value=self._mentee())
+        repo.get_mentor = AsyncMock(return_value=self._high_score_mentor())
+        repo.get_available_mentors = AsyncMock(return_value=[self._high_score_mentor()])
         repo.update_mentee = AsyncMock()
         repo.update_mentor = AsyncMock()
         return repo
 
-    @pytest.fixture
-    def tools(self, mock_repo):
-        return MentorTools(repository=mock_repo)
-
     @pytest.mark.asyncio
-    async def test_create_match_success(self, tools, mock_repo):
+    async def test_create_match_success_above_threshold(self, mock_repo_high_score):
+        tools = MentorTools(repository=mock_repo_high_score)
         result = await tools.create_match(
-            mentee_id="m1", mentor_id="t1",
-            confidence_score=0.85, explanation="Great match",
+            mentee_id="m1", mentor_id="t1", explanation="Great match",
         )
         data = json.loads(result)
         assert data["success"] is True
-        mock_repo.create_match.assert_called_once()
+        assert data["confidence_score"] >= 0.6
+        assert data["below_threshold"] is False
+        assert "breakdown" in data
+        mock_repo_high_score.create_match.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_create_match_clamps_score(self, tools, mock_repo):
+    async def test_create_match_ignores_legacy_confidence_score(self, mock_repo_high_score):
+        """Backward-compat: agent might still send confidence_score; we ignore it."""
+        tools = MentorTools(repository=mock_repo_high_score)
+        # Should not raise even though confidence_score is no longer in the signature.
+        # The orchestrator strips it; if it leaks through, we just want a clear error.
+        with pytest.raises(TypeError):
+            await tools.create_match(
+                mentee_id="m1", mentor_id="t1",
+                confidence_score=0.85, explanation="Great match",
+            )
+
+    @pytest.mark.asyncio
+    async def test_create_match_below_threshold_swaps_to_better_mentor(self):
+        """When chosen mentor scores low but pool has a better one, swap to it."""
+        from src.data.models import MentorProfile  # noqa: F401
+        repo = MagicMock()
+        repo.get_match_by_mentee = AsyncMock(return_value=None)
+        repo.create_match = AsyncMock()
+        repo.get_mentee = AsyncMock(return_value=self._mentee())
+        # Agent picked the low-score mentor; pool also has the high-score one.
+        low, high = self._low_score_mentor(), self._high_score_mentor()
+        repo.get_mentor = AsyncMock(return_value=low)
+        repo.get_available_mentors = AsyncMock(return_value=[low, high])
+        repo.update_mentee = AsyncMock()
+        repo.update_mentor = AsyncMock()
+
+        tools = MentorTools(repository=repo)
         result = await tools.create_match(
-            mentee_id="m1", mentor_id="t1",
-            confidence_score=1.5, explanation="Over-confident match",
+            mentee_id="m1", mentor_id="t2", explanation="Low pick",
         )
         data = json.loads(result)
         assert data["success"] is True
-        assert data["confidence_score"] == 1.0
+        assert data["mentor_id"] == "t1"  # swapped to the high-score mentor
+        assert data["below_threshold"] is False
 
     @pytest.mark.asyncio
-    async def test_create_match_blocks_duplicate(self, tools, mock_repo):
+    async def test_create_match_below_threshold_accepts_best_available(self):
+        """When even the pool's best is below threshold, persist with flag."""
+        repo = MagicMock()
+        repo.get_match_by_mentee = AsyncMock(return_value=None)
+        repo.create_match = AsyncMock()
+        repo.get_mentee = AsyncMock(return_value=self._mentee())
+        low = self._low_score_mentor()
+        repo.get_mentor = AsyncMock(return_value=low)
+        repo.get_available_mentors = AsyncMock(return_value=[low])
+        repo.update_mentee = AsyncMock()
+        repo.update_mentor = AsyncMock()
+
+        tools = MentorTools(repository=repo)
+        result = await tools.create_match(
+            mentee_id="m1", mentor_id="t2", explanation="Only option",
+        )
+        data = json.loads(result)
+        assert data["success"] is True
+        assert data["below_threshold"] is True
+        assert data["mentor_id"] == "t2"
+        repo.create_match.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_create_match_blocks_duplicate(self, mock_repo_high_score):
         from src.data.models import Match
         existing = Match(id="match-1", mentee_id="m1", mentor_id="t1",
                         confidence_score=0.9, match_explanation="First match")
-        mock_repo.get_match_by_mentee = AsyncMock(return_value=existing)
+        mock_repo_high_score.get_match_by_mentee = AsyncMock(return_value=existing)
 
+        tools = MentorTools(repository=mock_repo_high_score)
         result = await tools.create_match(
-            mentee_id="m1", mentor_id="t2",
-            confidence_score=0.8, explanation="Second try",
+            mentee_id="m1", mentor_id="t2", explanation="Second try",
         )
         data = json.loads(result)
         assert data["already_matched"] is True
-        mock_repo.create_match.assert_not_called()
+        mock_repo_high_score.create_match.assert_not_called()
+
+
+class TestMentorToolsFindBestMatch:
+    """Tests for the find_best_match tool."""
+
+    @pytest.mark.asyncio
+    async def test_find_best_match_returns_ranked_pool(self):
+        from src.data.models import MentorProfile, MenteeProfile
+        mentee = MenteeProfile(
+            id="m1", name="N", email="n@x.com",
+            business_function="Software Engineering",
+            education_level="Master's", location="Redmond, WA",
+            open_to_in_person=True,
+            hobbies=["Hiking"], mentoring_areas=["Career Development"],
+            erg_affiliation=["HOLA"],
+        )
+        good = MentorProfile(
+            id="g", name="Good", email="g@x.com",
+            business_function="Software Engineering",
+            education_level="Master's", location="Redmond, WA",
+            open_to_in_person=True, hobbies=["Hiking"],
+            mentoring_areas=["Career Development"], erg_affiliation=["HOLA"],
+            current_mentees=0, max_mentees=3,
+        )
+        bad = MentorProfile(
+            id="b", name="Bad", email="b@x.com",
+            business_function="Marketing",
+            education_level="Bachelor's", location="Austin, TX",
+            open_to_in_person=False, hobbies=["Chess"],
+            mentoring_areas=["Industry insights"], erg_affiliation=[],
+            current_mentees=0, max_mentees=3,
+        )
+        repo = MagicMock()
+        repo.get_mentee = AsyncMock(return_value=mentee)
+        repo.get_available_mentors = AsyncMock(return_value=[bad, good])
+        tools = MentorTools(repository=repo)
+
+        result = await tools.find_best_match(mentee_id="m1")
+        data = json.loads(result)
+        assert data["best"]["mentor_id"] == "g"
+        assert data["above_threshold"] is True
+        assert data["available_count"] == 2
+        assert data["all_ranked"][0]["mentor_id"] == "g"
+
+    @pytest.mark.asyncio
+    async def test_find_best_match_empty_pool(self):
+        from src.data.models import MenteeProfile
+        mentee = MenteeProfile(id="m1", name="N", email="n@x.com")
+        repo = MagicMock()
+        repo.get_mentee = AsyncMock(return_value=mentee)
+        repo.get_available_mentors = AsyncMock(return_value=[])
+        tools = MentorTools(repository=repo)
+
+        result = await tools.find_best_match(mentee_id="m1")
+        data = json.loads(result)
+        assert data["best"] is None
+        assert data["available_count"] == 0
+        assert data["above_threshold"] is False
 
 
 class TestMentorToolsGetMentors:

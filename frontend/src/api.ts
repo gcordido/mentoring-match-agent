@@ -39,6 +39,19 @@ export interface Mentee {
   profile_completed_at: string | null;
 }
 
+export interface MatchScoreFactor {
+  sub: number;
+  weight: number;
+  weighted: number;
+  rationale: string;
+}
+
+export interface MatchScoreBreakdown {
+  weighted_total: number;
+  method: string;
+  factors: Record<string, MatchScoreFactor>;
+}
+
 export interface MatchRecord {
   id: string;
   mentee_id: string;
@@ -47,6 +60,9 @@ export interface MatchRecord {
   match_explanation: string;
   created_at: string;
   status: string;
+  score_breakdown?: MatchScoreBreakdown | null;
+  below_threshold?: boolean;
+  scoring_method?: string;
 }
 
 export async function sendMessage(

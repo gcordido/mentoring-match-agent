@@ -127,7 +127,7 @@ def create_agents(client: AgentsClient) -> dict[str, object]:
     # 3. Matching Agent
     matching_tools = to_function_tools([
         t for t in TOOL_DEFINITIONS
-        if t["function"]["name"] in {"get_available_mentors", "create_match", "get_mentor_details"}
+        if t["function"]["name"] in {"get_available_mentors", "find_best_match", "create_match", "get_mentor_details"}
     ])
     agents["matching"] = client.create_agent(
         model=MODEL,

@@ -245,23 +245,43 @@ function MatchesTab({
         </tr>
       </thead>
       <tbody>
-        {matches.map((m) => (
-          <tr key={m.id}>
-            <td>{menteeMap[m.mentee_id] ?? m.mentee_id}</td>
-            <td>{mentorMap[m.mentor_id] ?? m.mentor_id}</td>
-            <td>{(m.confidence_score * 100).toFixed(0)}%</td>
-            <td>{new Date(m.created_at).toLocaleDateString()}</td>
-            <td>
-              <button
-                className="btn-secondary"
-                style={{ fontSize: "12px", padding: "4px 8px" }}
-                onClick={() => onDelete(m.id)}
-              >
-                🗑️ Delete
-              </button>
-            </td>
-          </tr>
-        ))}
+        {matches.map((m) => {
+          const tooltip = m.score_breakdown
+            ? Object.entries(m.score_breakdown.factors)
+                .map(
+                  ([k, f]) =>
+                    `${k}: sub=${f.sub.toFixed(2)} w=${f.weight.toFixed(2)} → ${f.weighted.toFixed(3)}\n  ${f.rationale}`
+                )
+                .join("\n")
+            : undefined;
+          return (
+            <tr key={m.id}>
+              <td>{menteeMap[m.mentee_id] ?? m.mentee_id}</td>
+              <td>{mentorMap[m.mentor_id] ?? m.mentor_id}</td>
+              <td title={tooltip}>
+                {m.below_threshold && (
+                  <span
+                    title="Below quality threshold — best available mentor was used"
+                    style={{ marginRight: 4 }}
+                  >
+                    ⚠️
+                  </span>
+                )}
+                {(m.confidence_score * 100).toFixed(0)}%
+              </td>
+              <td>{new Date(m.created_at).toLocaleDateString()}</td>
+              <td>
+                <button
+                  className="btn-secondary"
+                  style={{ fontSize: "12px", padding: "4px 8px" }}
+                  onClick={() => onDelete(m.id)}
+                >
+                  🗑️ Delete
+                </button>
+              </td>
+            </tr>
+          );
+        })}
       </tbody>
     </table>
   );

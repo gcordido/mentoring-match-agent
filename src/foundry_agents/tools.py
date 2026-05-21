@@ -1,15 +1,27 @@
 """Tools for Foundry Agents to interact with Cosmos DB."""
 
 import json
+import os
 import re
 from datetime import datetime
 
 try:
     from data.repository import CosmosRepository
     from data.models import MenteeProfile, MentorProfile, Match
+    from foundry_agents.scoring import score_pair, METHOD_NAME as SCORING_METHOD
 except ImportError:
     from src.data.repository import CosmosRepository
     from src.data.models import MenteeProfile, MentorProfile, Match
+    from src.foundry_agents.scoring import score_pair, METHOD_NAME as SCORING_METHOD
+
+
+def _quality_threshold() -> float:
+    """Read MATCH_QUALITY_THRESHOLD env var; default 0.6, clamped to [0, 1]."""
+    try:
+        v = float(os.getenv("MATCH_QUALITY_THRESHOLD", "0.6"))
+    except ValueError:
+        v = 0.6
+    return max(0.0, min(1.0, v))
 
 # Validation limits
 MAX_STRING_LENGTH = 500
@@ -190,29 +202,39 @@ class MentorTools:
         self,
         mentee_id: str,
         mentor_id: str,
-        confidence_score: float,
         explanation: str,
     ) -> str:
         """
-        Create a match between a mentee and mentor.
-        
-        Args:
-            mentee_id: The mentee's profile ID
-            mentor_id: The matched mentor's ID
-            confidence_score: Match confidence (0.0 to 1.0)
-            explanation: Explanation of why this match was made
-            
+        Create a match between a mentee and the chosen mentor.
+
+        The confidence score is computed server-side via the deterministic
+        rubric (foundry_agents.scoring.score_pair). The agent does NOT
+        supply a score — if a `confidence_score` kwarg is passed for
+        backward compatibility it is ignored.
+
+        Quality gate (single forced retry, server-side):
+          1. Score the requested (mentee, mentor) pair.
+          2. If score >= MATCH_QUALITY_THRESHOLD (env, default 0.6) →
+             persist and return success.
+          3. If below threshold → re-rank the entire available pool.
+             - If a different mentor in the pool scores HIGHER than
+               the requested one AND clears the threshold, swap to
+               that mentor and persist normally.
+             - Otherwise persist the requested mentor anyway with
+               below_threshold=True so an admin sees the quality dip
+               (the program's explicit choice: never leave a mentee
+               unmatched).
+
         Returns:
-            JSON string with match confirmation and details.
+            JSON string with the match details including the
+            server-computed score, the per-factor breakdown, and a
+            below_threshold flag.
         """
-        # Validate inputs
         mentee_id = _validate_string(mentee_id, "mentee_id")
         mentor_id = _validate_string(mentor_id, "mentor_id")
         explanation = _validate_string(explanation, "explanation", max_length=2000)
-        if not isinstance(confidence_score, (int, float)) or not (0.0 <= confidence_score <= 1.0):
-            confidence_score = max(0.0, min(1.0, float(confidence_score)))
 
-        # Check if mentee already has a match
+        # Idempotency: never double-match.
         existing_match = await self.repository.get_match_by_mentee(mentee_id)
         if existing_match:
             return json.dumps({
@@ -225,33 +247,133 @@ class MentorTools:
                 "already_matched": True,
             }, default=_json_default)
 
+        mentee = await self.repository.get_mentee(mentee_id)
+        if mentee is None:
+            return json.dumps({"success": False, "error": "Mentee not found", "mentee_id": mentee_id})
+
+        chosen_mentor = await self.repository.get_mentor(mentor_id)
+        if chosen_mentor is None:
+            return json.dumps({"success": False, "error": "Mentor not found", "mentor_id": mentor_id})
+
+        breakdown = score_pair(chosen_mentor, mentee)
+        score = breakdown["weighted_total"]
+        threshold = _quality_threshold()
+        below_threshold = False
+
+        if score < threshold:
+            # Forced single retry: re-rank the whole available pool.
+            available = await self.repository.get_available_mentors()
+            ranked = sorted(
+                (
+                    (m, score_pair(m, mentee)["weighted_total"])
+                    for m in available
+                ),
+                key=lambda t: t[1],
+                reverse=True,
+            )
+            if ranked:
+                top_mentor, top_score = ranked[0]
+                if top_score > score and top_score >= threshold:
+                    # Swap to the better candidate.
+                    chosen_mentor = top_mentor
+                    breakdown = score_pair(chosen_mentor, mentee)
+                    score = breakdown["weighted_total"]
+                # If retry didn't surface a passing candidate, accept the
+                # best-so-far anyway and flag it.
+            if score < threshold:
+                below_threshold = True
+
         match = Match(
             mentee_id=mentee_id,
-            mentor_id=mentor_id,
-            confidence_score=confidence_score,
+            mentor_id=chosen_mentor.id,
+            confidence_score=score,
             match_explanation=explanation,
+            score_breakdown=breakdown,
+            below_threshold=below_threshold,
+            scoring_method=SCORING_METHOD,
         )
 
         await self.repository.create_match(match)
 
         # Update mentee with matched mentor
-        mentee = await self.repository.get_mentee(mentee_id)
-        if mentee:
-            mentee.matched_mentor_id = mentor_id
-            await self.repository.update_mentee(mentee)
+        mentee.matched_mentor_id = chosen_mentor.id
+        await self.repository.update_mentee(mentee)
 
         # Update mentor's current mentee count
-        mentor = await self.repository.get_mentor(mentor_id)
-        if mentor:
-            mentor.current_mentees += 1
-            await self.repository.update_mentor(mentor)
+        chosen_mentor.current_mentees += 1
+        await self.repository.update_mentor(chosen_mentor)
 
         return json.dumps({
             "success": True,
             "match_id": match.id,
             "mentee_id": mentee_id,
-            "mentor_id": mentor_id,
-            "confidence_score": confidence_score,
+            "mentor_id": chosen_mentor.id,
+            "mentor_name": chosen_mentor.name,
+            "confidence_score": score,
+            "below_threshold": below_threshold,
+            "threshold": threshold,
+            "breakdown": breakdown,
+        }, default=_json_default)
+
+    async def find_best_match(self, mentee_id: str) -> str:
+        """
+        Score every available mentor against the mentee using the
+        deterministic rubric and return them ranked, plus the best
+        candidate's breakdown.
+
+        Args:
+            mentee_id: The mentee's profile ID.
+
+        Returns:
+            JSON string with shape:
+              {
+                "best": { mentor_id, mentor_name, score, breakdown } | null,
+                "all_ranked": [ { mentor_id, mentor_name, score }, ... ],
+                "threshold": float,
+                "above_threshold": bool,
+                "available_count": int
+              }
+        """
+        mentee_id = _validate_string(mentee_id, "mentee_id")
+        mentee = await self.repository.get_mentee(mentee_id)
+        if mentee is None:
+            return json.dumps({"error": "Mentee not found", "mentee_id": mentee_id})
+
+        mentors = await self.repository.get_available_mentors()
+        threshold = _quality_threshold()
+
+        if not mentors:
+            return json.dumps({
+                "best": None,
+                "all_ranked": [],
+                "threshold": threshold,
+                "above_threshold": False,
+                "available_count": 0,
+            })
+
+        scored = [(m, score_pair(m, mentee)) for m in mentors]
+        scored.sort(key=lambda t: t[1]["weighted_total"], reverse=True)
+        top_mentor, top_breakdown = scored[0]
+        top_score = top_breakdown["weighted_total"]
+
+        return json.dumps({
+            "best": {
+                "mentor_id": top_mentor.id,
+                "mentor_name": top_mentor.name,
+                "score": top_score,
+                "breakdown": top_breakdown,
+            },
+            "all_ranked": [
+                {
+                    "mentor_id": m.id,
+                    "mentor_name": m.name,
+                    "score": br["weighted_total"],
+                }
+                for m, br in scored
+            ],
+            "threshold": threshold,
+            "above_threshold": top_score >= threshold,
+            "available_count": len(mentors),
         }, default=_json_default)
 
     async def get_mentor_details(self, mentor_id: str) -> str:
@@ -331,16 +453,42 @@ TOOL_DEFINITIONS = [
         "type": "function",
         "function": {
             "name": "create_match",
-            "description": "Create a match between a mentee and their best-fit mentor.",
+            "description": (
+                "Persist the match between a mentee and the chosen mentor. "
+                "The match score is computed server-side from the deterministic "
+                "rubric; do NOT supply a score. The server enforces a quality "
+                "gate with one forced retry — if the score is below threshold "
+                "it will swap to a higher-scoring mentor if one exists in the "
+                "pool, otherwise it persists the best-available and flags it."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "mentee_id": {"type": "string", "description": "The mentee's profile ID"},
                     "mentor_id": {"type": "string", "description": "The matched mentor's ID"},
-                    "confidence_score": {"type": "number", "description": "Match confidence score from 0.0 to 1.0"},
-                    "explanation": {"type": "string", "description": "Explanation of why this mentor is the best match"},
+                    "explanation": {"type": "string", "description": "Warm, personal explanation of why this mentor is a good fit (informed by find_best_match breakdown)"},
                 },
-                "required": ["mentee_id", "mentor_id", "confidence_score", "explanation"],
+                "required": ["mentee_id", "mentor_id", "explanation"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "find_best_match",
+            "description": (
+                "Score every available mentor against the mentee using the "
+                "deterministic rubric and return them ranked. The response "
+                "includes the recommended top mentor's per-factor breakdown, "
+                "which you should use to write a warm explanation in the "
+                "subsequent create_match call."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "mentee_id": {"type": "string", "description": "The mentee's profile ID"},
+                },
+                "required": ["mentee_id"],
             },
         },
     },

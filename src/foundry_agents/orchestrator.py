@@ -573,6 +573,9 @@ class MentoringOrchestrator:
                     except (json.JSONDecodeError, KeyError):
                         pass
                 elif function_name == "create_match":
+                    # Strip legacy confidence_score if the agent still sends it;
+                    # scoring is server-side now.
+                    args.pop("confidence_score", None)
                     result = _run_async(self.tools.create_match(**args))
                     try:
                         result_data = json.loads(result)
@@ -581,6 +584,8 @@ class MentoringOrchestrator:
                             did_transition = True
                     except (json.JSONDecodeError, KeyError):
                         pass
+                elif function_name == "find_best_match":
+                    result = _run_async(self.tools.find_best_match(**args))
                 elif function_name == "get_mentor_details":
                     result = _run_async(self.tools.get_mentor_details(**args))
                 else:

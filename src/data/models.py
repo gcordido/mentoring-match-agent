@@ -100,5 +100,8 @@ class Match(BaseModel):
     match_explanation: str = ""
     created_at: datetime = Field(default_factory=datetime.utcnow)
     status: str = "pending"  # pending, accepted, rejected
+    score_breakdown: Optional[dict] = None  # per-factor breakdown from scoring.score_pair
+    below_threshold: bool = False  # True when best available was below MATCH_QUALITY_THRESHOLD
+    scoring_method: str = "legacy-llm"  # "deterministic-v1" for new matches
 
     model_config = {"populate_by_name": True}
