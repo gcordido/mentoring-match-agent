@@ -1,0 +1,266 @@
+"""Tests for orchestrator_v2 (new Foundry agent stack).
+
+Mirrors tests/test_orchestrator.py for behavioral parity. The v2 orchestrator
+must honor the same consent classification, stage constants, and tool-dispatch
+side effects as v1.
+
+These tests do NOT call the network — the OpenAI Responses client is mocked.
+"""
+
+import json
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from src.foundry_agents.orchestrator_v2 import (
+    MentoringOrchestratorV2,
+    _AMBIGUOUS_KEYWORDS,
+    _CONSENT_KEYWORDS,
+    _DECLINE_KEYWORDS,
+    STAGE_COMPLETE,
+    STAGE_INTAKE,
+    STAGE_MATCHING,
+    STAGE_PROFILE,
+)
+
+
+class TestConsentKeywords:
+    """Verify keyword sets are non-overlapping and reasonable (same as v1)."""
+
+    def test_no_overlap_consent_decline(self):
+        assert not (_CONSENT_KEYWORDS & _DECLINE_KEYWORDS)
+
+    def test_no_overlap_consent_ambiguous(self):
+        assert not (_CONSENT_KEYWORDS & _AMBIGUOUS_KEYWORDS)
+
+    def test_no_overlap_decline_ambiguous(self):
+        assert not (_DECLINE_KEYWORDS & _AMBIGUOUS_KEYWORDS)
+
+
+@pytest.fixture
+def orchestrator():
+    """V2 orchestrator with patched __init__ so we don't touch Azure."""
+    with patch.object(MentoringOrchestratorV2, "__init__", lambda self, **kwargs: None):
+        orch = MentoringOrchestratorV2.__new__(MentoringOrchestratorV2)
+        orch.project_endpoint = "https://fake.services.ai.azure.com/api/projects/fake"
+        orch.model_deployment = "gpt-5-mini"
+        orch.tools = MagicMock()
+        import threading as _t
+        orch._lock = _t.Lock()
+        orch._user_stages = {}
+        orch._user_conversations = {}
+        orch._mentee_ids = {}
+        orch._project = None
+        orch._openai = None
+        return orch
+
+
+class TestConsentClassification:
+    def test_consent_yes_keyword(self, orchestrator):
+        assert orchestrator._classify_consent("yes") == "yes"
+
+    def test_consent_yes_with_punctuation(self, orchestrator):
+        assert orchestrator._classify_consent("Yes!") == "yes"
+
+    def test_consent_yes_with_whitespace(self, orchestrator):
+        assert orchestrator._classify_consent("  sure  ") == "yes"
+
+    def test_consent_no_keyword(self, orchestrator):
+        assert orchestrator._classify_consent("no") == "no"
+
+    def test_consent_decline_polite(self, orchestrator):
+        assert orchestrator._classify_consent("no thanks") == "no"
+
+    def test_consent_ambiguous_keyword(self, orchestrator):
+        assert orchestrator._classify_consent("maybe") == "unclear"
+
+    def test_consent_ambiguous_tell_me_more(self, orchestrator):
+        assert orchestrator._classify_consent("tell me more") == "unclear"
+
+    @patch("openai.AzureOpenAI")
+    def test_consent_llm_fallback_yes(self, mock_oai_cls, orchestrator):
+        mock_client = MagicMock()
+        mock_oai_cls.return_value = mock_client
+        mock_client.chat.completions.create.return_value = MagicMock(
+            choices=[MagicMock(message=MagicMock(content="YES"))]
+        )
+        assert orchestrator._classify_consent("I'm totally game!") == "yes"
+
+    @patch("openai.AzureOpenAI")
+    def test_consent_llm_error_defaults_unclear(self, mock_oai_cls, orchestrator):
+        mock_oai_cls.side_effect = Exception("boom")
+        assert orchestrator._classify_consent("some random text") == "unclear"
+
+
+class TestStageConstants:
+    def test_stages_are_unique(self):
+        stages = [STAGE_INTAKE, STAGE_PROFILE, STAGE_MATCHING, STAGE_COMPLETE]
+        assert len(stages) == len(set(stages))
+
+
+# ----------------------------------------------------------------------
+# Helpers to build fake Responses API objects.
+# ----------------------------------------------------------------------
+
+def _message_item(text: str):
+    return SimpleNamespace(
+        type="message",
+        content=[SimpleNamespace(type="output_text", text=text)],
+    )
+
+
+def _function_call_item(name: str, arguments: dict, call_id: str = "call_1"):
+    return SimpleNamespace(
+        type="function_call",
+        name=name,
+        arguments=json.dumps(arguments),
+        call_id=call_id,
+        id=call_id,
+    )
+
+
+def _response(output_items):
+    return SimpleNamespace(output=output_items)
+
+
+class TestResponsesLoop:
+    """The Responses-based tool-call loop must:
+       1. Return text immediately when no tool calls are present.
+       2. Dispatch function_call items via MentorTools and re-invoke
+          responses.create with function_call_output items.
+       3. Trigger stage transitions on save_mentee_profile + create_match.
+    """
+
+    def _wire_openai(self, orchestrator, response_sequence):
+        """Replace orchestrator.openai with a mock whose responses.create
+        returns each item from response_sequence in order."""
+        fake_openai = MagicMock()
+        fake_openai.responses.create.side_effect = list(response_sequence)
+        fake_openai.conversations.create.return_value = SimpleNamespace(id="conv_test")
+        orchestrator._openai = fake_openai
+        return fake_openai
+
+    def test_simple_text_response_returns_immediately(self, orchestrator):
+        fake = self._wire_openai(orchestrator, [_response([_message_item("Hello!")])])
+        text, did_transition = orchestrator._run_responses(
+            user_id="u1", stage=STAGE_INTAKE, agent_name="intake_agent_v2",
+            conversation_id="conv_test", initial_input="hi",
+        )
+        assert text == "Hello!"
+        assert did_transition is False
+        assert fake.responses.create.call_count == 1
+
+    def test_save_mentee_profile_transitions_to_matching(self, orchestrator):
+        # First response: model invokes save_mentee_profile.
+        # Second response (after we submit the output): final text.
+        first = _response([_function_call_item(
+            "save_mentee_profile", {"name": "Test", "email": "t@x.com"}, call_id="c1",
+        )])
+        second = _response([_message_item("Profile saved.")])
+        fake = self._wire_openai(orchestrator, [first, second])
+
+        # Mock MentorTools to return a successful save.
+        async def fake_save(**kwargs):
+            return json.dumps({"success": True, "mentee_id": "mentee-123"})
+        orchestrator.tools.save_mentee_profile = fake_save
+
+        text, did_transition = orchestrator._run_responses(
+            user_id="u1", stage=STAGE_PROFILE, agent_name="profile_builder_v2",
+            conversation_id="conv_test", initial_input="my info",
+        )
+        assert text == "Profile saved."
+        assert did_transition is True
+        assert orchestrator._get_stage("u1") == STAGE_MATCHING
+        assert orchestrator._mentee_ids["u1"] == "mentee-123"
+        # Verify the second call carried a function_call_output item.
+        second_call_input = fake.responses.create.call_args_list[1].kwargs["input"]
+        assert second_call_input[0]["type"] == "function_call_output"
+        assert second_call_input[0]["call_id"] == "c1"
+
+    def test_create_match_transitions_to_complete(self, orchestrator):
+        first = _response([_function_call_item(
+            "create_match",
+            {"mentee_id": "m1", "mentor_id": "x1", "explanation": "fit"},
+            call_id="c2",
+        )])
+        second = _response([_message_item("Matched!")])
+        self._wire_openai(orchestrator, [first, second])
+
+        async def fake_create_match(**kwargs):
+            return json.dumps({"success": True})
+        orchestrator.tools.create_match = fake_create_match
+
+        text, did_transition = orchestrator._run_responses(
+            user_id="u1", stage=STAGE_MATCHING, agent_name="matching_agent_v2",
+            conversation_id="conv_test", initial_input="match me",
+        )
+        assert text == "Matched!"
+        assert did_transition is True
+        assert orchestrator._get_stage("u1") == STAGE_COMPLETE
+
+    def test_unknown_tool_returns_error_output(self, orchestrator):
+        first = _response([_function_call_item("nonexistent", {}, call_id="c3")])
+        second = _response([_message_item("ok")])
+        fake = self._wire_openai(orchestrator, [first, second])
+
+        text, did_transition = orchestrator._run_responses(
+            user_id="u1", stage=STAGE_PROFILE, agent_name="profile_builder_v2",
+            conversation_id="conv_test", initial_input="hello",
+        )
+        assert text == "ok"
+        assert did_transition is False
+        output_payload = json.loads(
+            fake.responses.create.call_args_list[1].kwargs["input"][0]["output"]
+        )
+        assert "Unknown tool" in output_payload["error"]
+
+    def test_max_iterations_caps_runaway_loop(self, orchestrator):
+        # Always return a function_call so the loop never terminates naturally.
+        from src.foundry_agents.orchestrator_v2 import MAX_TOOL_LOOP_ITERATIONS
+
+        infinite_calls = [
+            _response([_function_call_item("get_available_mentors", {}, call_id=f"c{i}")])
+            for i in range(MAX_TOOL_LOOP_ITERATIONS + 2)
+        ]
+        fake = self._wire_openai(orchestrator, infinite_calls)
+
+        async def fake_get():
+            return json.dumps([])
+        orchestrator.tools.get_available_mentors = fake_get
+
+        text, _ = orchestrator._run_responses(
+            user_id="u1", stage=STAGE_MATCHING, agent_name="matching_agent_v2",
+            conversation_id="conv_test", initial_input="go",
+        )
+        assert text == ""
+        assert fake.responses.create.call_count == MAX_TOOL_LOOP_ITERATIONS
+
+
+class TestAgentNames:
+    """Agent names default to the _v2 suffix, overridable by env vars."""
+
+    def test_defaults(self):
+        assert MentoringOrchestratorV2._AGENT_NAMES["intake"] == "intake-agent-v2"
+        assert MentoringOrchestratorV2._AGENT_NAMES["profile_builder"] == "profile-builder-v2"
+        assert MentoringOrchestratorV2._AGENT_NAMES["matching"] == "matching-agent-v2"
+
+
+class TestFactoryFlag:
+    """orchestrator_factory must dispatch to v1 or v2 based on env."""
+
+    def test_v2_flag_off_returns_v1(self, monkeypatch):
+        monkeypatch.delenv("USE_FOUNDRY_V2", raising=False)
+        from src.api import orchestrator_factory as fac
+        assert fac._use_v2() is False
+
+    def test_v2_flag_on(self, monkeypatch):
+        monkeypatch.setenv("USE_FOUNDRY_V2", "true")
+        from src.api import orchestrator_factory as fac
+        assert fac._use_v2() is True
+
+    @pytest.mark.parametrize("val", ["1", "TRUE", "yes", "on"])
+    def test_v2_flag_truthy_variants(self, monkeypatch, val):
+        monkeypatch.setenv("USE_FOUNDRY_V2", val)
+        from src.api import orchestrator_factory as fac
+        assert fac._use_v2() is True
