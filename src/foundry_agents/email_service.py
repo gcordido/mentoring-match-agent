@@ -97,19 +97,36 @@ class MatchEmailService:
 
     @property
     def credential(self):
-        """Same auth precedence as the orchestrator: explicit SP creds
-        for local dev, else DefaultAzureCredential (managed identity in SWA).
+        """Credential precedence:
+
+        1. **Email-specific SP** via ``MATCH_EMAIL_SP_TENANT_ID`` /
+           ``MATCH_EMAIL_SP_CLIENT_ID`` / ``MATCH_EMAIL_SP_CLIENT_SECRET``.
+           Use this when the Power Automate flow validates against a
+           tenant other than the SWA's home tenant (the flow's OAuth
+           policy checks ``tid`` — managed identities are tenant-bound
+           so we can't satisfy a cross-tenant ``tid`` requirement with
+           the SWA's MI).
+        2. **Shared Foundry SP** via ``AZURE_AI_SP_*`` (local dev).
+        3. ``DefaultAzureCredential`` — managed identity in SWA.
         """
         if self._credential is None:
-            tenant_id = os.getenv("AZURE_AI_SP_TENANT_ID")
-            client_id = os.getenv("AZURE_AI_SP_CLIENT_ID")
-            client_secret = os.getenv("AZURE_AI_SP_CLIENT_SECRET")
-            if tenant_id and client_id and client_secret:
+            email_tenant = os.getenv("MATCH_EMAIL_SP_TENANT_ID")
+            email_client = os.getenv("MATCH_EMAIL_SP_CLIENT_ID")
+            email_secret = os.getenv("MATCH_EMAIL_SP_CLIENT_SECRET")
+            if email_tenant and email_client and email_secret:
                 self._credential = ClientSecretCredential(
-                    tenant_id, client_id, client_secret,
+                    email_tenant, email_client, email_secret,
                 )
             else:
-                self._credential = DefaultAzureCredential()
+                tenant_id = os.getenv("AZURE_AI_SP_TENANT_ID")
+                client_id = os.getenv("AZURE_AI_SP_CLIENT_ID")
+                client_secret = os.getenv("AZURE_AI_SP_CLIENT_SECRET")
+                if tenant_id and client_id and client_secret:
+                    self._credential = ClientSecretCredential(
+                        tenant_id, client_id, client_secret,
+                    )
+                else:
+                    self._credential = DefaultAzureCredential()
         return self._credential
 
     def _get_access_token(self) -> str:
