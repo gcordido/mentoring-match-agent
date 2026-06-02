@@ -283,6 +283,22 @@ class TestAuthMode:
         svc = MatchEmailService(flow_url="https://flow", auth_mode="wat")
         assert svc.auth_mode == "bearer"
 
+    def test_auth_mode_re_reads_env_on_every_access(self, monkeypatch):
+        """A SWA app-settings change must take effect without a worker
+        restart — the property re-reads the env var on every access."""
+        monkeypatch.delenv("MATCH_EMAIL_FLOW_AUTH_MODE", raising=False)
+        svc = MatchEmailService(flow_url="https://flow")
+        assert svc.auth_mode == "bearer"
+        monkeypatch.setenv("MATCH_EMAIL_FLOW_AUTH_MODE", "none")
+        assert svc.auth_mode == "none"
+        monkeypatch.setenv("MATCH_EMAIL_FLOW_AUTH_MODE", "bearer")
+        assert svc.auth_mode == "bearer"
+
+    def test_explicit_ctor_arg_overrides_env(self, monkeypatch):
+        monkeypatch.setenv("MATCH_EMAIL_FLOW_AUTH_MODE", "none")
+        svc = MatchEmailService(flow_url="https://flow", auth_mode="bearer")
+        assert svc.auth_mode == "bearer"
+
     def test_none_mode_skips_token_and_header(self):
         svc = MatchEmailService(flow_url="https://flow", auth_mode="none")
         repo = _make_repo()

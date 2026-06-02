@@ -83,15 +83,15 @@ class MatchEmailService:
         #   "none"             — send no auth header. Used when the flow
         #                        trigger is "Anyone with the URL" (the
         #                        URL itself is the secret).
-        self.auth_mode = (
+        #
+        # Note: ``self._auth_mode_init`` only captures the value at
+        # construction time. The effective ``auth_mode`` property re-reads
+        # the env var on every send so app-setting changes take effect
+        # without needing a process restart (avoids stale singletons).
+        self._auth_mode_init = self._normalize_auth_mode(
             auth_mode or os.getenv("MATCH_EMAIL_FLOW_AUTH_MODE", "bearer")
-        ).strip().lower()
-        if self.auth_mode not in {"bearer", "none"}:
-            logger.warning(
-                "Unknown MATCH_EMAIL_FLOW_AUTH_MODE=%r, falling back to 'bearer'",
-                self.auth_mode,
-            )
-            self.auth_mode = "bearer"
+        )
+        self._auth_mode_override = auth_mode  # explicit ctor arg, if any
 
         if not self.flow_url:
             logger.info(
@@ -106,6 +106,28 @@ class MatchEmailService:
     @property
     def is_configured(self) -> bool:
         return bool(self.flow_url)
+
+    @staticmethod
+    def _normalize_auth_mode(value: str) -> str:
+        norm = (value or "").strip().lower()
+        if norm not in {"bearer", "none"}:
+            logger.warning(
+                "Unknown MATCH_EMAIL_FLOW_AUTH_MODE=%r, falling back to 'bearer'",
+                value,
+            )
+            return "bearer"
+        return norm
+
+    @property
+    def auth_mode(self) -> str:
+        """Effective auth mode. Re-reads the env var on every call so
+        a SWA app-settings change takes effect without requiring a
+        process restart (the singleton wouldn't otherwise notice)."""
+        if self._auth_mode_override is not None:
+            return self._normalize_auth_mode(self._auth_mode_override)
+        return self._normalize_auth_mode(
+            os.getenv("MATCH_EMAIL_FLOW_AUTH_MODE", "bearer")
+        )
 
     # ------------------------------------------------------------------
     # Credential / token acquisition
