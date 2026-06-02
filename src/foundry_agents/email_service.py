@@ -3,9 +3,14 @@ Match-notification email service.
 
 Sends a single congratulations email to both the mentee and the mentor
 when a match is created. Delivery is performed by a Power Automate
-cloud flow whose HTTP trigger is gated by Entra auth — we pass the
-signed-in user's access token (obtained by the frontend from
-``/.auth/me`` and forwarded on the chat request) as a bearer.
+cloud flow whose HTTP trigger is gated by Entra auth.
+
+Auth model: the **SWA's system-assigned managed identity** acquires a
+token for the Power Automate audience via ``DefaultAzureCredential``
+and uses it as the bearer. No user-token forwarding — sidesteps SWA
+Managed Functions' habit of stripping the ``Authorization`` header
+and avoids the AAD app-reg consent friction. Email is sent under the
+backend service's identity, not the triggering user's.
 
 Design properties:
 
@@ -16,8 +21,9 @@ Design properties:
   record (``email_status``, ``email_sent_at``, ``email_error``) via
   the repository, so failures are visible in the admin dashboard for
   manual resend.
-* **Token never logged.** Any error logging that touches the request
-  context must redact the ``Authorization`` header.
+* **Token cached** with a small safety margin so we don't pay the
+  IMDS round-trip on every email.
+* **Token never logged.**
 """
 
 from __future__ import annotations
@@ -26,10 +32,13 @@ import json
 import logging
 import os
 import threading
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime
 from typing import Optional, TYPE_CHECKING
+
+from azure.identity import ClientSecretCredential, DefaultAzureCredential
 
 if TYPE_CHECKING:
     from data.models import MenteeProfile, MentorProfile
@@ -38,29 +47,92 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 DEFAULT_FROM = "somosleads@microsoft.com"
+DEFAULT_FLOW_AUDIENCE = "https://service.flow.microsoft.com"
 HTTP_TIMEOUT_SECONDS = 10
 ERROR_MAX_CHARS = 500
+# Refresh the access token at most this often even if its expiry is far away.
+TOKEN_MIN_REFRESH_SKEW_SECONDS = 300
 
 
 class MatchEmailService:
-    """Sends match-notification emails via a Power Automate cloud flow."""
+    """Sends match-notification emails via a Power Automate cloud flow.
+
+    Authenticates as the backend's own identity (managed identity in
+    Azure, ClientSecretCredential locally when AZURE_AI_SP_* env vars
+    are set, falling back to whatever ``DefaultAzureCredential`` finds).
+    """
 
     def __init__(
         self,
         flow_url: Optional[str] = None,
         from_address: Optional[str] = None,
+        flow_audience: Optional[str] = None,
     ):
         self.flow_url = flow_url or os.getenv("MATCH_EMAIL_FLOW_URL")
         self.from_address = from_address or os.getenv("MATCH_EMAIL_FROM", DEFAULT_FROM)
+        # Audience the Power Automate flow validates against. Override via
+        # MATCH_EMAIL_FLOW_AUDIENCE if your flow expects a different one.
+        self.flow_audience = (
+            flow_audience
+            or os.getenv("MATCH_EMAIL_FLOW_AUDIENCE", DEFAULT_FLOW_AUDIENCE)
+        ).rstrip("/")
 
         if not self.flow_url:
             logger.info(
                 "MatchEmailService: MATCH_EMAIL_FLOW_URL not set — emails will no-op"
             )
 
+        self._credential = None  # lazy
+        self._cached_token: Optional[str] = None
+        self._token_expires_at: float = 0.0
+        self._token_lock = threading.Lock()
+
     @property
     def is_configured(self) -> bool:
         return bool(self.flow_url)
+
+    # ------------------------------------------------------------------
+    # Credential / token acquisition
+    # ------------------------------------------------------------------
+
+    @property
+    def credential(self):
+        """Same auth precedence as the orchestrator: explicit SP creds
+        for local dev, else DefaultAzureCredential (managed identity in SWA).
+        """
+        if self._credential is None:
+            tenant_id = os.getenv("AZURE_AI_SP_TENANT_ID")
+            client_id = os.getenv("AZURE_AI_SP_CLIENT_ID")
+            client_secret = os.getenv("AZURE_AI_SP_CLIENT_SECRET")
+            if tenant_id and client_id and client_secret:
+                self._credential = ClientSecretCredential(
+                    tenant_id, client_id, client_secret,
+                )
+            else:
+                self._credential = DefaultAzureCredential()
+        return self._credential
+
+    def _get_access_token(self) -> str:
+        """Return a fresh access token for the flow audience.
+
+        Cached until expiry minus ``TOKEN_MIN_REFRESH_SKEW_SECONDS``.
+        Raises if token acquisition fails — the caller marks the match
+        record as ``failed`` with the underlying error.
+        """
+        now = time.time()
+        with self._token_lock:
+            if self._cached_token and self._token_expires_at - now > 30:
+                return self._cached_token
+
+            scope = f"{self.flow_audience}/.default"
+            token = self.credential.get_token(scope)
+            self._cached_token = token.token
+            # Refresh a bit before actual expiry to avoid edge races.
+            self._token_expires_at = max(
+                token.expires_on - TOKEN_MIN_REFRESH_SKEW_SECONDS,
+                now + 60,
+            )
+            return self._cached_token
 
     # ------------------------------------------------------------------
     # Public API
@@ -73,7 +145,6 @@ class MatchEmailService:
         mentor: "MentorProfile",
         explanation: str,
         *,
-        user_token: Optional[str],
         repository: "CosmosRepository",
     ) -> None:
         """Schedule a match-notification email send.
@@ -82,24 +153,14 @@ class MatchEmailService:
         record by the background thread.
         """
         if not self.is_configured:
-            # Caller should normally guard on is_configured before calling.
-            # If we get here, mark the record so the admin sees it.
             self._update_status_safe(repository, match_id, "not_configured")
-            return
-
-        if not user_token:
-            logger.warning(
-                "MatchEmailService: no user token forwarded for match %s — "
-                "marking missing_token", match_id,
-            )
-            self._update_status_safe(repository, match_id, "missing_token")
             return
 
         payload = self._build_payload(mentee, mentor, explanation)
 
         thread = threading.Thread(
             target=self._send_and_record,
-            args=(match_id, payload, user_token, repository),
+            args=(match_id, payload, repository),
             name=f"match-email-{match_id}",
             daemon=True,
         )
@@ -178,13 +239,24 @@ coordinators at
         self,
         match_id: str,
         payload: dict,
-        user_token: str,
         repository: "CosmosRepository",
     ) -> None:
         try:
-            self._post(payload, user_token)
+            token = self._get_access_token()
         except Exception as exc:
-            # Never include the user_token or full request context in logs.
+            err = f"token acquisition failed: {type(exc).__name__}: {str(exc)}"[:ERROR_MAX_CHARS]
+            logger.warning(
+                "Match email token acquisition failed for match %s: %s",
+                match_id, err,
+            )
+            self._update_status_safe(
+                repository, match_id, "failed", error=err,
+            )
+            return
+
+        try:
+            self._post(payload, token)
+        except Exception as exc:
             err = self._safe_error_message(exc)
             logger.warning(
                 "Match email failed for match %s: %s", match_id, err,
@@ -198,7 +270,7 @@ coordinators at
             repository, match_id, "sent", sent_at=datetime.utcnow(),
         )
 
-    def _post(self, payload: dict, user_token: str) -> None:
+    def _post(self, payload: dict, access_token: str) -> None:
         """POST to the flow URL. Raises on any non-2xx or transport error.
 
         On HTTPError, attach the response body + WWW-Authenticate header
@@ -211,7 +283,7 @@ coordinators at
             method="POST",
             headers={
                 "Content-Type": "application/json",
-                "Authorization": f"Bearer {user_token}",
+                "Authorization": f"Bearer {access_token}",
                 "Accept": "application/json",
             },
         )

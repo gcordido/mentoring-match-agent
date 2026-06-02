@@ -297,7 +297,6 @@ class MentoringOrchestrator:
     def _send_to_agent(
         self, user_id: str, user_name: str, user_email: str,
         stage: str, content: str,
-        user_token: Optional[str] = None,
     ) -> str:
         """Send a message to a stage's agent and return its response."""
         agent = self._get_agent_for_stage(stage)
@@ -322,7 +321,7 @@ class MentoringOrchestrator:
 
             if run.status == "requires_action":
                 tool_outputs, _ = self._handle_tool_calls(
-                    run, user_id, stage, user_token=user_token,
+                    run, user_id, stage,
                 )
                 run = self.client.runs.submit_tool_outputs(
                     thread_id=thread.id, run_id=run.id,
@@ -350,8 +349,9 @@ class MentoringOrchestrator:
     ) -> str:
         """Process a user message through the state-machine orchestrator.
 
-        ``user_token`` is the signed-in user's Entra access token,
-        forwarded to ``create_match`` to trigger match-notification emails.
+        ``user_token`` is accepted for backward compatibility with the
+        previous email-auth scheme but is no longer used — email auth
+        is via the backend's managed identity.
         """
         if not self.intake_agent:
             self.setup_agents()
@@ -420,7 +420,6 @@ class MentoringOrchestrator:
                             user_id, user_name, user_email, STAGE_PROFILE,
                             f"[Context: user_name={user_name}, user_email={user_email}]\n"
                             "The intern has consented. Please start gathering their profile.",
-                            user_token=user_token,
                         )
                         if profile_response:
                             response = response + "\n\n" + profile_response
@@ -503,7 +502,7 @@ class MentoringOrchestrator:
 
             if run.status == "requires_action":
                 tool_outputs, did_transition = self._handle_tool_calls(
-                    run, user_id, stage, user_token=user_token,
+                    run, user_id, stage,
                 )
                 if did_transition:
                     transition_triggered = True
@@ -557,13 +556,8 @@ class MentoringOrchestrator:
 
     def _handle_tool_calls(
         self, run, user_id: str, stage: str,
-        user_token: Optional[str] = None,
     ) -> tuple[list[ToolOutput], bool]:
-        """Handle tool calls. Returns (outputs, did_stage_transition).
-
-        ``user_token`` is forwarded to ``create_match`` only, where it
-        triggers the match-notification email.
-        """
+        """Handle tool calls. Returns (outputs, did_stage_transition)."""
         tool_outputs: list[ToolOutput] = []
         did_transition = False
 
@@ -590,9 +584,7 @@ class MentoringOrchestrator:
                     # Strip legacy confidence_score if the agent still sends it;
                     # scoring is server-side now.
                     args.pop("confidence_score", None)
-                    result = _run_async(
-                        self.tools.create_match(**args, user_token=user_token)
-                    )
+                    result = _run_async(self.tools.create_match(**args))
                     try:
                         result_data = json.loads(result)
                         if result_data.get("success"):

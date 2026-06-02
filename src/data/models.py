@@ -105,7 +105,7 @@ class Match(BaseModel):
     scoring_method: str = "legacy-llm"  # "deterministic-v1" for new matches
 
     # Email notification status (set by MatchEmailService background thread).
-    # Values: pending / sent / failed / not_configured / missing_token
+    # Values: pending / sent / failed / not_configured
     email_status: str = "pending"
     email_sent_at: Optional[datetime] = None
     email_error: Optional[str] = None  # truncated to ~500 chars

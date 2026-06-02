@@ -8,6 +8,8 @@ import base64
 import json
 import logging
 import os
+import sys
+from pathlib import Path
 import azure.functions as func
 
 app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
@@ -41,23 +43,6 @@ def _get_user_email_from_principal(req: func.HttpRequest) -> str:
     except Exception:
         pass
     return ""
-
-
-def _get_user_aad_token(req: func.HttpRequest) -> str:
-    """Pull the user's AAD access token from the incoming request.
-
-    The frontend is expected to fetch the token from ``/.auth/me`` and
-    forward it on every chat call. We accept either an ``Authorization:
-    Bearer <token>`` header (preferred) or the dedicated
-    ``X-User-AAD-Token`` header. Returns an empty string if neither is
-    present — downstream code treats that as ``email_status=missing_token``.
-
-    The token is never logged.
-    """
-    auth = req.headers.get("Authorization", "") or req.headers.get("authorization", "")
-    if auth.lower().startswith("bearer "):
-        return auth[7:].strip()
-    return req.headers.get("X-User-AAD-Token", "").strip()
 
 
 def _check_domain(req: func.HttpRequest) -> func.HttpResponse | None:
@@ -181,7 +166,6 @@ def chat(req: func.HttpRequest) -> func.HttpResponse:
     try:
         response = orchestrator.process_message(
             user_id, user_name, user_email, message,
-            user_token=_get_user_aad_token(req),
         )
     except Exception as exc:
         logger.exception("Error processing message for user %s: %s", user_id, exc)
@@ -230,7 +214,6 @@ def reset(req: func.HttpRequest) -> func.HttpResponse:
         orchestrator.reset_thread(user_id)
         response = orchestrator.process_message(
             user_id, user_name, user_email, "",
-            user_token=_get_user_aad_token(req),
         )
     except Exception as exc:
         logger.exception("Error processing reset: %s", exc)
@@ -378,12 +361,12 @@ def diag(req: func.HttpRequest) -> func.HttpResponse:
 @app.route(route="diag_email", methods=["POST"])
 def diag_email(req: func.HttpRequest) -> func.HttpResponse:
     """POST /api/diag_email — probe the Power Automate flow with the
-    signed-in user's forwarded access token without persisting a match.
+    backend's managed-identity-acquired token (no user token forwarded).
 
     Returns:
       - flow_url_set: bool
-      - token_present: bool
-      - token_claims: {aud, iss, tid, appid, scp, roles}  (no PII, no signature)
+      - flow_audience: configured audience
+      - token_acquisition: {ok, claims?: {aud, iss, tid, appid}, error?}
       - flow_response: {status, www_authenticate, body}
     """
     import base64
@@ -400,63 +383,70 @@ def diag_email(req: func.HttpRequest) -> func.HttpResponse:
     if admin_error:
         return admin_error
 
+    flow_url = os.environ.get("MATCH_EMAIL_FLOW_URL", "")
     info: dict = {
-        "flow_url_set": bool(os.environ.get("MATCH_EMAIL_FLOW_URL")),
-        "token_present": False,
-        "incoming_headers": {
-            # Surface what made it through SWA's reverse proxy so it's
-            # obvious when SWA clobbers Authorization.
-            "Authorization_present": bool(
-                req.headers.get("Authorization") or req.headers.get("authorization")
-            ),
-            "X_User_AAD_Token_present": bool(req.headers.get("X-User-AAD-Token")),
-        },
-        "token_claims": None,
+        "flow_url_set": bool(flow_url),
+        "flow_audience": os.environ.get(
+            "MATCH_EMAIL_FLOW_AUDIENCE", "https://service.flow.microsoft.com",
+        ),
+        "token_acquisition": None,
         "flow_response": None,
     }
 
-    token = _get_user_aad_token(req)
-    info["token_present"] = bool(token)
+    if not flow_url:
+        return func.HttpResponse(
+            json.dumps(info, indent=2), status_code=200, mimetype="application/json",
+        )
 
-    if token:
+    # Acquire a token via the same code path the email service uses.
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    try:
+        from foundry_agents.email_service import get_default_email_service
+        svc = get_default_email_service()
         try:
+            token = svc._get_access_token()
+            # Decode header.payload (no signature verification needed —
+            # we're just logging non-secret claims).
             parts = token.split(".")
+            claims = {}
             if len(parts) >= 2:
                 pad = "=" * (-len(parts[1]) % 4)
                 payload = json.loads(
                     base64.urlsafe_b64decode(parts[1] + pad).decode("utf-8")
                 )
-                info["token_claims"] = {
+                claims = {
                     k: payload.get(k)
                     for k in ("aud", "iss", "tid", "appid", "scp", "roles", "ver")
                 }
+            info["token_acquisition"] = {"ok": True, "claims": claims}
         except Exception as exc:
-            info["token_decode_error"] = repr(exc)
+            info["token_acquisition"] = {
+                "ok": False,
+                "error": f"{type(exc).__name__}: {str(exc)}",
+            }
+            return func.HttpResponse(
+                json.dumps(info, indent=2), status_code=200, mimetype="application/json",
+            )
 
-    flow_url = os.environ.get("MATCH_EMAIL_FLOW_URL", "")
-    if flow_url and token:
-        # Probe with a harmless JSON body — the user-supplied recipient
-        # is just themselves so even if the flow happens to send (it
-        # won't, because we expect 401), nothing harmful goes out.
-        principal_email = _get_user_email_from_principal(req) or "noone@example.com"
+        # Now probe the flow with that token.
         probe_payload = {
-            "to": principal_email,
+            "to": _get_user_email_from_principal(req) or "noone@example.com",
             "subject": "diag probe — please ignore",
             "body": "<p>diag probe</p>",
             "from": os.environ.get("MATCH_EMAIL_FROM", "somosleads@microsoft.com"),
             "importance": "Low",
         }
+        request = urllib.request.Request(
+            flow_url,
+            data=json.dumps(probe_payload).encode("utf-8"),
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/json",
+            },
+        )
         try:
-            request = urllib.request.Request(
-                flow_url,
-                data=json.dumps(probe_payload).encode("utf-8"),
-                method="POST",
-                headers={
-                    "Content-Type": "application/json",
-                    "Authorization": f"Bearer {token}",
-                    "Accept": "application/json",
-                },
-            )
             with urllib.request.urlopen(request, timeout=10) as resp:
                 info["flow_response"] = {
                     "status": resp.getcode(),
@@ -478,6 +468,8 @@ def diag_email(req: func.HttpRequest) -> func.HttpResponse:
             }
         except Exception as exc:
             info["flow_response"] = {"error": repr(exc)}
+    except Exception as exc:
+        info["service_load_error"] = repr(exc)
 
     return func.HttpResponse(
         json.dumps(info, indent=2, default=str),
