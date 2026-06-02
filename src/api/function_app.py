@@ -43,6 +43,23 @@ def _get_user_email_from_principal(req: func.HttpRequest) -> str:
     return ""
 
 
+def _get_user_aad_token(req: func.HttpRequest) -> str:
+    """Pull the user's AAD access token from the incoming request.
+
+    The frontend is expected to fetch the token from ``/.auth/me`` and
+    forward it on every chat call. We accept either an ``Authorization:
+    Bearer <token>`` header (preferred) or the dedicated
+    ``X-User-AAD-Token`` header. Returns an empty string if neither is
+    present — downstream code treats that as ``email_status=missing_token``.
+
+    The token is never logged.
+    """
+    auth = req.headers.get("Authorization", "") or req.headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return req.headers.get("X-User-AAD-Token", "").strip()
+
+
 def _check_domain(req: func.HttpRequest) -> func.HttpResponse | None:
     """Return a 403 response if the user's email is not from the allowed domain."""
     email = _get_user_email_from_principal(req)
@@ -162,7 +179,10 @@ def chat(req: func.HttpRequest) -> func.HttpResponse:
         return _init_error_response(exc)
 
     try:
-        response = orchestrator.process_message(user_id, user_name, user_email, message)
+        response = orchestrator.process_message(
+            user_id, user_name, user_email, message,
+            user_token=_get_user_aad_token(req),
+        )
     except Exception as exc:
         logger.exception("Error processing message for user %s: %s", user_id, exc)
         return func.HttpResponse(
@@ -208,7 +228,10 @@ def reset(req: func.HttpRequest) -> func.HttpResponse:
 
     try:
         orchestrator.reset_thread(user_id)
-        response = orchestrator.process_message(user_id, user_name, user_email, "")
+        response = orchestrator.process_message(
+            user_id, user_name, user_email, "",
+            user_token=_get_user_aad_token(req),
+        )
     except Exception as exc:
         logger.exception("Error processing reset: %s", exc)
         return func.HttpResponse(

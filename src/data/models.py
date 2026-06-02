@@ -104,4 +104,10 @@ class Match(BaseModel):
     below_threshold: bool = False  # True when best available was below MATCH_QUALITY_THRESHOLD
     scoring_method: str = "legacy-llm"  # "deterministic-v1" for new matches
 
+    # Email notification status (set by MatchEmailService background thread).
+    # Values: pending / sent / failed / not_configured / missing_token
+    email_status: str = "pending"
+    email_sent_at: Optional[datetime] = None
+    email_error: Optional[str] = None  # truncated to ~500 chars
+
     model_config = {"populate_by_name": True}
