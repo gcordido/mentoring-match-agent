@@ -199,7 +199,11 @@ coordinators at
         )
 
     def _post(self, payload: dict, user_token: str) -> None:
-        """POST to the flow URL. Raises on any non-2xx or transport error."""
+        """POST to the flow URL. Raises on any non-2xx or transport error.
+
+        On HTTPError, attach the response body + WWW-Authenticate header
+        as ``exc._flow_detail`` so the caller can log a richer reason.
+        """
         body = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
             self.flow_url,
@@ -211,10 +215,24 @@ coordinators at
                 "Accept": "application/json",
             },
         )
-        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:
-            status = resp.getcode()
-            if status < 200 or status >= 300:
-                raise RuntimeError(f"flow returned HTTP {status}")
+        try:
+            with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:
+                status = resp.getcode()
+                if status < 200 or status >= 300:
+                    raise RuntimeError(f"flow returned HTTP {status}")
+        except urllib.error.HTTPError as exc:
+            # Capture diagnostic detail before propagating. Never includes
+            # the user token — we are only reading the response.
+            try:
+                resp_body = exc.read().decode("utf-8", errors="replace")
+            except Exception:
+                resp_body = ""
+            www_auth = exc.headers.get("WWW-Authenticate", "") if exc.headers else ""
+            exc._flow_detail = {
+                "www_authenticate": www_auth,
+                "body": resp_body[:300],
+            }
+            raise
 
     # ------------------------------------------------------------------
     # Helpers
@@ -224,7 +242,15 @@ coordinators at
     def _safe_error_message(exc: BaseException) -> str:
         """Best-effort error string that never echoes the user token."""
         if isinstance(exc, urllib.error.HTTPError):
-            return f"HTTP {exc.code}: {exc.reason}"[:ERROR_MAX_CHARS]
+            base = f"HTTP {exc.code}: {exc.reason}"
+            detail = getattr(exc, "_flow_detail", None)
+            if detail:
+                # WWW-Authenticate / body are flow-side metadata, NOT the user token.
+                if detail.get("www_authenticate"):
+                    base += f" | WWW-Authenticate: {detail['www_authenticate']}"
+                if detail.get("body"):
+                    base += f" | body: {detail['body']}"
+            return base[:ERROR_MAX_CHARS]
         if isinstance(exc, urllib.error.URLError):
             return f"URLError: {exc.reason}"[:ERROR_MAX_CHARS]
         return f"{type(exc).__name__}: {str(exc)}"[:ERROR_MAX_CHARS]
