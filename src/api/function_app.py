@@ -375,6 +375,109 @@ def diag(req: func.HttpRequest) -> func.HttpResponse:
     )
 
 
+@app.route(route="diag_email", methods=["POST"])
+def diag_email(req: func.HttpRequest) -> func.HttpResponse:
+    """POST /api/diag_email — probe the Power Automate flow with the
+    signed-in user's forwarded access token without persisting a match.
+
+    Returns:
+      - flow_url_set: bool
+      - token_present: bool
+      - token_claims: {aud, iss, tid, appid, scp, roles}  (no PII, no signature)
+      - flow_response: {status, www_authenticate, body}
+    """
+    import base64
+    import urllib.error
+    import urllib.request
+
+    denied = _check_domain(req)
+    if denied:
+        return denied
+    _, auth_error = _require_auth(req)
+    if auth_error:
+        return auth_error
+    admin_error = _require_admin(req)
+    if admin_error:
+        return admin_error
+
+    info: dict = {
+        "flow_url_set": bool(os.environ.get("MATCH_EMAIL_FLOW_URL")),
+        "token_present": False,
+        "token_claims": None,
+        "flow_response": None,
+    }
+
+    token = _get_user_aad_token(req)
+    info["token_present"] = bool(token)
+
+    if token:
+        try:
+            parts = token.split(".")
+            if len(parts) >= 2:
+                pad = "=" * (-len(parts[1]) % 4)
+                payload = json.loads(
+                    base64.urlsafe_b64decode(parts[1] + pad).decode("utf-8")
+                )
+                info["token_claims"] = {
+                    k: payload.get(k)
+                    for k in ("aud", "iss", "tid", "appid", "scp", "roles", "ver")
+                }
+        except Exception as exc:
+            info["token_decode_error"] = repr(exc)
+
+    flow_url = os.environ.get("MATCH_EMAIL_FLOW_URL", "")
+    if flow_url and token:
+        # Probe with a harmless JSON body — the user-supplied recipient
+        # is just themselves so even if the flow happens to send (it
+        # won't, because we expect 401), nothing harmful goes out.
+        principal_email = _get_user_email_from_principal(req) or "noone@example.com"
+        probe_payload = {
+            "to": principal_email,
+            "subject": "diag probe — please ignore",
+            "body": "<p>diag probe</p>",
+            "from": os.environ.get("MATCH_EMAIL_FROM", "somosleads@microsoft.com"),
+            "importance": "Low",
+        }
+        try:
+            request = urllib.request.Request(
+                flow_url,
+                data=json.dumps(probe_payload).encode("utf-8"),
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {token}",
+                    "Accept": "application/json",
+                },
+            )
+            with urllib.request.urlopen(request, timeout=10) as resp:
+                info["flow_response"] = {
+                    "status": resp.getcode(),
+                    "www_authenticate": resp.headers.get("WWW-Authenticate", ""),
+                    "body": resp.read(500).decode("utf-8", errors="replace"),
+                }
+        except urllib.error.HTTPError as exc:
+            try:
+                body = exc.read().decode("utf-8", errors="replace")
+            except Exception:
+                body = ""
+            info["flow_response"] = {
+                "status": exc.code,
+                "reason": str(exc.reason),
+                "www_authenticate": (
+                    exc.headers.get("WWW-Authenticate", "") if exc.headers else ""
+                ),
+                "body": body[:500],
+            }
+        except Exception as exc:
+            info["flow_response"] = {"error": repr(exc)}
+
+    return func.HttpResponse(
+        json.dumps(info, indent=2, default=str),
+        status_code=200,
+        mimetype="application/json",
+    )
+
+
 # ---------------------------------------------------------------------------
 # Admin endpoints
 # ---------------------------------------------------------------------------
