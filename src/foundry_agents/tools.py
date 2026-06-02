@@ -4,6 +4,7 @@ import json
 import os
 import re
 from datetime import datetime
+from typing import Optional
 
 try:
     from data.repository import CosmosRepository
@@ -203,6 +204,7 @@ class MentorTools:
         mentee_id: str,
         mentor_id: str,
         explanation: str,
+        user_token: Optional[str] = None,
     ) -> str:
         """
         Create a match between a mentee and the chosen mentor.
@@ -302,6 +304,26 @@ class MentorTools:
         # Update mentor's current mentee count
         chosen_mentor.current_mentees += 1
         await self.repository.update_mentor(chosen_mentor)
+
+        # Fire-and-forget match-notification email. Never raises into the
+        # chat path — failures are recorded on the match record itself
+        # (email_status="failed"|"missing_token"|"not_configured").
+        try:
+            from .email_service import get_default_email_service
+            email_service = get_default_email_service()
+            if email_service.is_configured:
+                email_service.send_match_notification(
+                    match.id, mentee, chosen_mentor, explanation,
+                    user_token=user_token, repository=self.repository,
+                )
+            else:
+                await self.repository.update_match_email_status(
+                    match.id, "not_configured",
+                )
+        except Exception:
+            # Best-effort: do not let any email plumbing failure surface
+            # to the user — they already have a match.
+            pass
 
         return json.dumps({
             "success": True,

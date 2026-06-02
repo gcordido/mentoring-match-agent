@@ -1,6 +1,7 @@
 """Cosmos DB repository for mentor and mentee data."""
 
 import os
+from datetime import datetime
 from typing import Optional
 from azure.cosmos import CosmosClient, PartitionKey
 from azure.cosmos.exceptions import CosmosResourceNotFoundError
@@ -146,6 +147,35 @@ class CosmosRepository:
         if items:
             return Match(**items[0])
         return None
+
+    async def update_match_email_status(
+        self,
+        match_id: str,
+        status: str,
+        *,
+        sent_at: Optional[datetime] = None,
+        error: Optional[str] = None,
+    ) -> Optional[Match]:
+        """Patch the email_* fields on a match record.
+
+        Best-effort: returns None if the match no longer exists rather
+        than raising — the caller is the email background thread, which
+        must never crash the request.
+        """
+        try:
+            doc = self.matches_container.read_item(
+                item=match_id, partition_key="match",
+            )
+        except Exception:
+            return None
+
+        doc["email_status"] = status
+        if sent_at is not None:
+            doc["email_sent_at"] = sent_at.isoformat()
+        if error is not None:
+            doc["email_error"] = error[:500]
+        self.matches_container.upsert_item(body=doc)
+        return Match(**doc)
 
     async def get_all_mentees(self) -> list[MenteeProfile]:
         """Get all mentees."""

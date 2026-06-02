@@ -297,6 +297,7 @@ class MentoringOrchestratorV2:
         agent_name: str,
         conversation_id: str,
         initial_input,
+        user_token: Optional[str] = None,
     ) -> tuple[str, bool]:
         """
         Drive the Responses API tool-call loop to completion.
@@ -305,6 +306,8 @@ class MentoringOrchestratorV2:
 
         ``initial_input`` is either a string (user message) or a list of input
         items (used on subsequent loop iterations to send function_call_output).
+        ``user_token`` is forwarded to the tool dispatcher so ``create_match``
+        can fire match-notification emails under the user's identity.
         """
         did_transition = False
         loop_input = initial_input
@@ -341,7 +344,9 @@ class MentoringOrchestratorV2:
                 except (json.JSONDecodeError, ValueError):
                     args = {}
 
-                result, transitioned = self._dispatch_tool(name, args, user_id, stage)
+                result, transitioned = self._dispatch_tool(
+                    name, args, user_id, stage, user_token=user_token,
+                )
                 if transitioned:
                     did_transition = True
 
@@ -376,12 +381,15 @@ class MentoringOrchestratorV2:
         return "".join(parts).strip()
 
     def _dispatch_tool(
-        self, name: str, args: dict, user_id: str, stage: str
+        self, name: str, args: dict, user_id: str, stage: str,
+        user_token: Optional[str] = None,
     ) -> tuple[str, bool]:
         """Run a single tool call. Returns (output_json, did_transition).
 
         Preserves the v1 stage-transition side effects on
-        ``save_mentee_profile`` and ``create_match``.
+        ``save_mentee_profile`` and ``create_match``. The optional
+        ``user_token`` is forwarded only to ``create_match`` so it can
+        trigger the match-notification email under the user's identity.
         """
         did_transition = False
         try:
@@ -400,7 +408,9 @@ class MentoringOrchestratorV2:
                     pass
             elif name == "create_match":
                 args.pop("confidence_score", None)
-                result = _run_async(self.tools.create_match(**args))
+                result = _run_async(
+                    self.tools.create_match(**args, user_token=user_token)
+                )
                 try:
                     result_data = json.loads(result)
                     if result_data.get("success"):
@@ -428,6 +438,7 @@ class MentoringOrchestratorV2:
     def _send_to_agent(
         self, user_id: str, user_name: str, user_email: str,
         stage: str, content: str,
+        user_token: Optional[str] = None,
     ) -> str:
         """Send a message to a stage's agent and return its response."""
         agent_name = self._agent_name_for_stage(stage)
@@ -436,6 +447,7 @@ class MentoringOrchestratorV2:
         text, _ = self._run_responses(
             user_id=user_id, stage=stage, agent_name=agent_name,
             conversation_id=conv_id, initial_input=content,
+            user_token=user_token,
         )
         return text
 
@@ -445,8 +457,16 @@ class MentoringOrchestratorV2:
         user_name: str,
         user_email: str,
         message: str,
+        user_token: Optional[str] = None,
     ) -> str:
-        """Process a user message through the v2 state-machine orchestrator."""
+        """Process a user message through the v2 state-machine orchestrator.
+
+        ``user_token`` is the signed-in user's Entra access token (forwarded
+        by the frontend from ``/.auth/me``). It is propagated to tool calls
+        so ``create_match`` can fire match-notification emails under the
+        user's identity. Optional — if missing, email status becomes
+        ``missing_token`` but matching still works.
+        """
         # Check database for existing match (survives restarts/redeployments).
         if user_email:
             try:
@@ -512,6 +532,7 @@ class MentoringOrchestratorV2:
                         user_id, user_name, user_email, STAGE_PROFILE,
                         f"[Context: user_name={user_name}, user_email={user_email}]\n"
                         "The intern has consented. Please start gathering their profile.",
+                        user_token=user_token,
                     )
                     if profile_response:
                         response = response + "\n\n" + profile_response
@@ -569,6 +590,7 @@ class MentoringOrchestratorV2:
                 user_id=user_id, stage=stage, agent_name=agent_name,
                 conversation_id=conv_id,
                 initial_input=context_prefix + message,
+                user_token=user_token,
             )
         except Exception as exc:
             logger.error("v2 Responses call failed for user %s: %s", user_id, exc, exc_info=True)
