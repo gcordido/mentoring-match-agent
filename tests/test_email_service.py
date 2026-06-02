@@ -272,6 +272,100 @@ class TestTokenRedaction:
         assert "SECRET_MI_TOKEN_DO_NOT_LOG" not in joined
 
 
+class TestAuthMode:
+    """auth_mode='none' skips token acquisition and sends no Authorization header."""
+
+    def test_default_auth_mode_is_bearer(self):
+        svc = MatchEmailService(flow_url="https://flow")
+        assert svc.auth_mode == "bearer"
+
+    def test_unknown_auth_mode_falls_back_to_bearer(self):
+        svc = MatchEmailService(flow_url="https://flow", auth_mode="wat")
+        assert svc.auth_mode == "bearer"
+
+    def test_none_mode_skips_token_and_header(self):
+        svc = MatchEmailService(flow_url="https://flow", auth_mode="none")
+        repo = _make_repo()
+
+        # Wire a credential that would CRASH if called — we must not call it.
+        bad_cred = MagicMock()
+        bad_cred.get_token = MagicMock(
+            side_effect=AssertionError("get_token should not be called in 'none' mode"),
+        )
+        svc._credential = bad_cred
+
+        with patch(
+            "src.foundry_agents.email_service.urllib.request.urlopen",
+        ) as mock_urlopen:
+            mock_resp = MagicMock()
+            mock_resp.getcode.return_value = 202
+            mock_resp.__enter__.return_value = mock_resp
+            mock_resp.__exit__.return_value = False
+            mock_urlopen.return_value = mock_resp
+
+            svc.send_match_notification(
+                "m1", _make_mentee(), _make_mentor(), "fit", repository=repo,
+            )
+            _wait_for_threads()
+
+        # No bearer header on the outgoing request.
+        request = mock_urlopen.call_args.args[0]
+        assert request.get_header("Authorization") is None
+        # Match still marked as sent.
+        call = repo.update_match_email_status.call_args
+        assert call.args[1] == "sent"
+
+
+class TestFlowUrlRedaction:
+    """Critical for anyone-with-URL flow auth mode: the URL itself IS
+    the credential and must never appear in logs or the email_error
+    field on the match record."""
+
+    def test_flow_url_redacted_from_exception_message(self):
+        secret_url = "https://flow.example.com/secret/path?sig=ABCDEFGHIJ"
+        svc = MatchEmailService(flow_url=secret_url)
+        svc._credential = _fake_cred()
+        repo = _make_repo()
+
+        # urlopen raises a plain exception whose str() contains the URL.
+        with patch(
+            "src.foundry_agents.email_service.urllib.request.urlopen",
+        ) as mock_urlopen:
+            mock_urlopen.side_effect = ValueError(
+                f"Could not parse: {secret_url}"
+            )
+            svc.send_match_notification(
+                "m1", _make_mentee(), _make_mentor(), "fit", repository=repo,
+            )
+            _wait_for_threads()
+
+        call = repo.update_match_email_status.call_args
+        err = call.kwargs.get("error", "")
+        assert call.args[1] == "failed"
+        assert secret_url not in err
+        assert "<flow_url>" in err
+
+    def test_flow_url_redacted_from_logs(self, caplog):
+        secret_url = "https://flow.example.com/secret/path?sig=ABCDEFGHIJ"
+        svc = MatchEmailService(flow_url=secret_url)
+        svc._credential = _fake_cred()
+        repo = _make_repo()
+
+        with caplog.at_level(logging.DEBUG), patch(
+            "src.foundry_agents.email_service.urllib.request.urlopen",
+        ) as mock_urlopen:
+            mock_urlopen.side_effect = ValueError(
+                f"Could not parse: {secret_url}"
+            )
+            svc.send_match_notification(
+                "m1", _make_mentee(), _make_mentor(), "fit", repository=repo,
+            )
+            _wait_for_threads()
+
+        joined = "\n".join(r.getMessage() for r in caplog.records)
+        assert secret_url not in joined
+
+
 # ----------------------------------------------------------------------
 # Singleton helper
 # ----------------------------------------------------------------------

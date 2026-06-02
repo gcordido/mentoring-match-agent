@@ -67,6 +67,7 @@ class MatchEmailService:
         flow_url: Optional[str] = None,
         from_address: Optional[str] = None,
         flow_audience: Optional[str] = None,
+        auth_mode: Optional[str] = None,
     ):
         self.flow_url = flow_url or os.getenv("MATCH_EMAIL_FLOW_URL")
         self.from_address = from_address or os.getenv("MATCH_EMAIL_FROM", DEFAULT_FROM)
@@ -76,6 +77,21 @@ class MatchEmailService:
             flow_audience
             or os.getenv("MATCH_EMAIL_FLOW_AUDIENCE", DEFAULT_FLOW_AUDIENCE)
         ).rstrip("/")
+        # How to authenticate to the flow:
+        #   "bearer" (default) — acquire an Entra access token and send
+        #                        Authorization: Bearer <token>
+        #   "none"             — send no auth header. Used when the flow
+        #                        trigger is "Anyone with the URL" (the
+        #                        URL itself is the secret).
+        self.auth_mode = (
+            auth_mode or os.getenv("MATCH_EMAIL_FLOW_AUTH_MODE", "bearer")
+        ).strip().lower()
+        if self.auth_mode not in {"bearer", "none"}:
+            logger.warning(
+                "Unknown MATCH_EMAIL_FLOW_AUTH_MODE=%r, falling back to 'bearer'",
+                self.auth_mode,
+            )
+            self.auth_mode = "bearer"
 
         if not self.flow_url:
             logger.info(
@@ -258,18 +274,22 @@ coordinators at
         payload: dict,
         repository: "CosmosRepository",
     ) -> None:
-        try:
-            token = self._get_access_token()
-        except Exception as exc:
-            err = f"token acquisition failed: {type(exc).__name__}: {str(exc)}"[:ERROR_MAX_CHARS]
-            logger.warning(
-                "Match email token acquisition failed for match %s: %s",
-                match_id, err,
-            )
-            self._update_status_safe(
-                repository, match_id, "failed", error=err,
-            )
-            return
+        token: Optional[str] = None
+        if self.auth_mode == "bearer":
+            try:
+                token = self._get_access_token()
+            except Exception as exc:
+                err = self._redact_secrets(
+                    f"token acquisition failed: {type(exc).__name__}: {str(exc)}"
+                )[:ERROR_MAX_CHARS]
+                logger.warning(
+                    "Match email token acquisition failed for match %s: %s",
+                    match_id, err,
+                )
+                self._update_status_safe(
+                    repository, match_id, "failed", error=err,
+                )
+                return
 
         try:
             self._post(payload, token)
@@ -287,22 +307,26 @@ coordinators at
             repository, match_id, "sent", sent_at=datetime.utcnow(),
         )
 
-    def _post(self, payload: dict, access_token: str) -> None:
+    def _post(self, payload: dict, access_token: Optional[str]) -> None:
         """POST to the flow URL. Raises on any non-2xx or transport error.
 
-        On HTTPError, attach the response body + WWW-Authenticate header
-        as ``exc._flow_detail`` so the caller can log a richer reason.
+        ``access_token`` is omitted when auth_mode == 'none' (Anyone-with-URL
+        flow trigger). On HTTPError, attach the response body +
+        WWW-Authenticate header as ``exc._flow_detail`` so the caller can
+        log a richer reason.
         """
         body = json.dumps(payload).encode("utf-8")
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        if access_token:
+            headers["Authorization"] = f"Bearer {access_token}"
         req = urllib.request.Request(
             self.flow_url,
             data=body,
             method="POST",
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {access_token}",
-                "Accept": "application/json",
-            },
+            headers=headers,
         )
         try:
             with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:
@@ -327,22 +351,36 @@ coordinators at
     # Helpers
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _safe_error_message(exc: BaseException) -> str:
-        """Best-effort error string that never echoes the user token."""
+    def _safe_error_message(self, exc: BaseException) -> str:
+        """Best-effort error string that never echoes secrets.
+
+        Strips the flow URL from any exception message so that, even if
+        the flow trigger URL is the credential (anyone-with-URL auth
+        mode), it never lands in logs or the persisted ``email_error``
+        field on the match record.
+        """
         if isinstance(exc, urllib.error.HTTPError):
             base = f"HTTP {exc.code}: {exc.reason}"
             detail = getattr(exc, "_flow_detail", None)
             if detail:
-                # WWW-Authenticate / body are flow-side metadata, NOT the user token.
                 if detail.get("www_authenticate"):
                     base += f" | WWW-Authenticate: {detail['www_authenticate']}"
                 if detail.get("body"):
                     base += f" | body: {detail['body']}"
-            return base[:ERROR_MAX_CHARS]
+            return self._redact_secrets(base)[:ERROR_MAX_CHARS]
         if isinstance(exc, urllib.error.URLError):
-            return f"URLError: {exc.reason}"[:ERROR_MAX_CHARS]
-        return f"{type(exc).__name__}: {str(exc)}"[:ERROR_MAX_CHARS]
+            return self._redact_secrets(f"URLError: {exc.reason}")[:ERROR_MAX_CHARS]
+        return self._redact_secrets(
+            f"{type(exc).__name__}: {str(exc)}"
+        )[:ERROR_MAX_CHARS]
+
+    def _redact_secrets(self, msg: str) -> str:
+        """Remove the flow URL (and any access token) from a string."""
+        if self.flow_url and self.flow_url in msg:
+            msg = msg.replace(self.flow_url, "<flow_url>")
+        if self._cached_token and self._cached_token in msg:
+            msg = msg.replace(self._cached_token, "<token>")
+        return msg
 
     @staticmethod
     def _update_status_safe(
