@@ -403,6 +403,14 @@ def diag_email(req: func.HttpRequest) -> func.HttpResponse:
     info: dict = {
         "flow_url_set": bool(os.environ.get("MATCH_EMAIL_FLOW_URL")),
         "token_present": False,
+        "incoming_headers": {
+            # Surface what made it through SWA's reverse proxy so it's
+            # obvious when SWA clobbers Authorization.
+            "Authorization_present": bool(
+                req.headers.get("Authorization") or req.headers.get("authorization")
+            ),
+            "X_User_AAD_Token_present": bool(req.headers.get("X-User-AAD-Token")),
+        },
         "token_claims": None,
         "flow_response": None,
     }

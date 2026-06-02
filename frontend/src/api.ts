@@ -62,7 +62,10 @@ async function authHeaders(): Promise<Record<string, string>> {
   const token = await getUserAccessToken();
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
+    // SWA Managed Functions reserves Authorization for its own internal
+    // invocation token — anything we put there is silently replaced before
+    // reaching the Function. Use a custom header that SWA passes through.
+    headers["X-User-AAD-Token"] = token;
   }
   return headers;
 }
