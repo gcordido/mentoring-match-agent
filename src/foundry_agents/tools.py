@@ -75,6 +75,29 @@ class MentorTools:
             self._repository = CosmosRepository()
         return self._repository
 
+    def _populate_embeddings(self, profile) -> None:
+        """Embed hobbies / mentoring_areas / interesting_fact and store
+        on the profile in-place. Best-effort: if the embedding service
+        isn't configured (or fails) the fields stay None and the scorer
+        falls back to literal matching for that profile.
+        """
+        try:
+            from .embeddings import embed_profile_fields, get_default_embedding_client
+            client = get_default_embedding_client()
+            if not client.is_configured:
+                return
+            embeddings = embed_profile_fields(
+                client,
+                hobbies=profile.hobbies,
+                mentoring_areas=profile.mentoring_areas,
+                interesting_fact=profile.interesting_fact,
+            )
+            for field, value in embeddings.items():
+                setattr(profile, field, value)
+        except Exception:
+            # Never let embedding failure break profile save.
+            pass
+
     async def get_available_mentors(self) -> str:
         """
         Get all mentors who have capacity for new mentees.
@@ -168,6 +191,7 @@ class MentorTools:
             existing.interesting_fact = interesting_fact
             existing.profile_completed_at = datetime.utcnow()
 
+            self._populate_embeddings(existing)
             await self.repository.update_mentee(existing)
 
             return json.dumps({
@@ -191,6 +215,7 @@ class MentorTools:
             profile_completed_at=datetime.utcnow(),
         )
 
+        self._populate_embeddings(mentee)
         await self.repository.create_mentee(mentee)
 
         return json.dumps({

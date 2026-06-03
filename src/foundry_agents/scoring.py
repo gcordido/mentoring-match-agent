@@ -4,6 +4,18 @@ Replaces LLM-judged scoring with a pure-Python rubric so scores are
 reproducible, comparable across runs, and auditable. The weights
 mirror the rubric previously embedded in MATCHING_AGENT_PROMPT.
 
+v2 (``deterministic-v2``): adds semantic cosine-similarity scoring for
+``hobbies``, ``mentoring_areas``, and a new ``interesting_fact`` factor.
+Embeddings are precomputed on profile save (see
+``foundry_agents.embeddings``) and stored on the Cosmos docs. When an
+embedding is missing on either side (legacy record, embedding service
+not configured, save-time failure), the factor falls back to:
+
+* literal token overlap — for ``hobbies`` and ``mentoring_areas``
+* sub-score 0 — for ``interesting_fact``
+
+so the score never breaks; it just degrades to v1 behavior per-factor.
+
 Public surface:
     score_pair(mentor, mentee) -> dict
 """
@@ -18,18 +30,30 @@ try:
 except ImportError:  # pragma: no cover - alt import path used in unit tests
     from src.data.models import MentorProfile, MenteeProfile
 
+from .embeddings import cosine_similarity
 
-METHOD_NAME = "deterministic-v1"
 
-# Weights must sum to 1.0. Mirrors the rubric in MATCHING_AGENT_PROMPT.
+METHOD_NAME = "deterministic-v2"
+
+# Weights must sum to 1.0.
 WEIGHTS = {
-    "business_function": 0.30,
-    "hobbies": 0.25,
+    "business_function": 0.25,
+    "hobbies": 0.20,
     "location": 0.15,
     "mentoring_areas": 0.15,
     "personal_connection": 0.10,
+    "interesting_fact": 0.10,
     "education": 0.05,
 }
+
+# Minimum cosine-similarity that counts as "any match at all". Below
+# this the factor reports 0 with a rationale so we don't reward random
+# semantic noise.
+_SEMANTIC_FLOOR = 0.30
+# Map raw cosine into the [0, 1] sub-score range so a 0.5 cosine
+# (typical "loosely related") becomes a reasonable 0.5 sub-score.
+# Linear stretch from [_SEMANTIC_FLOOR, 0.95] -> [0, 1].
+_SEMANTIC_CEIL = 0.95
 
 _EDUCATION_RANK = {"bachelor's": 0, "bachelors": 0, "master's": 1, "masters": 1, "phd": 2}
 
@@ -59,7 +83,27 @@ def _score_business_function(mentor: MentorProfile, mentee: MenteeProfile) -> tu
     return 0.3, f"Different functions ({mentor.business_function} vs {mentee.business_function})."
 
 
+def _semantic_subscore(cosine: float) -> float:
+    """Stretch raw cosine into the [0, 1] sub-score range.
+
+    Below the floor → 0. Linear from floor → ceiling. Capped at 1.
+    """
+    if cosine < _SEMANTIC_FLOOR:
+        return 0.0
+    span = _SEMANTIC_CEIL - _SEMANTIC_FLOOR
+    return min(1.0, (cosine - _SEMANTIC_FLOOR) / span)
+
+
 def _score_hobbies(mentor: MentorProfile, mentee: MenteeProfile) -> tuple[float, str]:
+    # Prefer semantic if both sides have precomputed embeddings.
+    m_emb = getattr(mentor, "hobbies_embedding", None)
+    n_emb = getattr(mentee, "hobbies_embedding", None)
+    if m_emb and n_emb:
+        cos = cosine_similarity(m_emb, n_emb)
+        sub = _semantic_subscore(cos)
+        return sub, f"Hobby semantic similarity {cos:.2f} (mentor: {', '.join(mentor.hobbies or [])} | mentee: {', '.join(mentee.hobbies or [])})."
+
+    # Fallback: literal token overlap (v1 behavior).
     mt, nt = _tokenize(mentor.hobbies), _tokenize(mentee.hobbies)
     if not mt or not nt:
         return 0.0, "Hobbies missing on at least one side."
@@ -67,7 +111,7 @@ def _score_hobbies(mentor: MentorProfile, mentee: MenteeProfile) -> tuple[float,
     inter = mt & nt
     sub = len(inter) / len(union)
     shared = ", ".join(sorted(inter)) if inter else "no direct token overlap"
-    return sub, f"Hobby token overlap: {shared}."
+    return sub, f"Hobby token overlap (no embeddings available): {shared}."
 
 
 def _score_location(mentor: MentorProfile, mentee: MenteeProfile) -> tuple[float, str]:
@@ -96,6 +140,15 @@ def _score_location(mentor: MentorProfile, mentee: MenteeProfile) -> tuple[float
 
 
 def _score_mentoring_areas(mentor: MentorProfile, mentee: MenteeProfile) -> tuple[float, str]:
+    # Prefer semantic if both sides have precomputed embeddings.
+    m_emb = getattr(mentor, "mentoring_areas_embedding", None)
+    n_emb = getattr(mentee, "mentoring_areas_embedding", None)
+    if m_emb and n_emb:
+        cos = cosine_similarity(m_emb, n_emb)
+        sub = _semantic_subscore(cos)
+        return sub, f"Mentoring-area semantic similarity {cos:.2f}."
+
+    # Fallback: literal set overlap (v1 behavior).
     wanted = {_normalize(a) for a in (mentee.mentoring_areas or []) if a}
     offered = {_normalize(a) for a in (mentor.mentoring_areas or []) if a}
     if not wanted:
@@ -103,10 +156,23 @@ def _score_mentoring_areas(mentor: MentorProfile, mentee: MenteeProfile) -> tupl
     overlap = wanted & offered
     sub = len(overlap) / len(wanted)
     if overlap:
-        detail = f"Mentor covers {len(overlap)}/{len(wanted)} requested areas."
+        detail = f"Mentor covers {len(overlap)}/{len(wanted)} requested areas (no embeddings available)."
     else:
-        detail = "Mentor does not cover any of the mentee's requested areas."
+        detail = "Mentor does not cover any of the mentee's requested areas (no embeddings available)."
     return sub, detail
+
+
+def _score_interesting_fact(mentor: MentorProfile, mentee: MenteeProfile) -> tuple[float, str]:
+    """Semantic-only factor — there is no good literal fallback for
+    free-form interesting-fact strings, so if either embedding is missing
+    we return 0 with an explanatory rationale."""
+    m_emb = getattr(mentor, "interesting_fact_embedding", None)
+    n_emb = getattr(mentee, "interesting_fact_embedding", None)
+    if not m_emb or not n_emb:
+        return 0.0, "Interesting-fact embedding missing on at least one side."
+    cos = cosine_similarity(m_emb, n_emb)
+    sub = _semantic_subscore(cos)
+    return sub, f"Interesting-fact semantic similarity {cos:.2f}."
 
 
 def _score_personal_connection(mentor: MentorProfile, mentee: MenteeProfile) -> tuple[float, str]:
@@ -141,6 +207,7 @@ _FACTORS = {
     "location": _score_location,
     "mentoring_areas": _score_mentoring_areas,
     "personal_connection": _score_personal_connection,
+    "interesting_fact": _score_interesting_fact,
     "education": _score_education,
 }
 

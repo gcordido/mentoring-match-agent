@@ -63,6 +63,14 @@ class MentorProfile(BaseModel):
     erg_affiliation: list[str] = []  # SOMOS, HOLA, or both
     interesting_fact: str = ""
 
+    # Precomputed embeddings for semantic scoring (see foundry_agents.scoring).
+    # Populated by save paths via foundry_agents.embeddings.embed_profile.
+    # Backward-compatible: missing fields default to None and the scorer
+    # falls back to literal/token matching.
+    hobbies_embedding: Optional[list[float]] = None
+    mentoring_areas_embedding: Optional[list[float]] = None
+    interesting_fact_embedding: Optional[list[float]] = None
+
     model_config = {"populate_by_name": True}
 
 
@@ -85,6 +93,12 @@ class MenteeProfile(BaseModel):
     interesting_fact: str = ""
     profile_completed_at: Optional[datetime] = None
     matched_mentor_id: Optional[str] = None
+
+    # Precomputed embeddings for semantic scoring (see foundry_agents.scoring).
+    # Populated by save paths via foundry_agents.embeddings.embed_profile.
+    hobbies_embedding: Optional[list[float]] = None
+    mentoring_areas_embedding: Optional[list[float]] = None
+    interesting_fact_embedding: Optional[list[float]] = None
 
     model_config = {"populate_by_name": True}
 
