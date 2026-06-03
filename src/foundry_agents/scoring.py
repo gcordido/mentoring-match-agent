@@ -40,9 +40,9 @@ WEIGHTS = {
     "business_function": 0.25,
     "hobbies": 0.20,
     "location": 0.15,
-    "mentoring_areas": 0.15,
+    "mentoring_areas": 0.10,
     "personal_connection": 0.10,
-    "interesting_fact": 0.10,
+    "interesting_fact": 0.15,
     "education": 0.05,
 }
 

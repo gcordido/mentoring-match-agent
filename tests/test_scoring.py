@@ -45,7 +45,7 @@ def test_weights_sum_to_one():
 
 
 def test_identical_profiles_score_near_one():
-    # With no embeddings, interesting_fact (weight 0.10) returns sub=0,
+    # With no embeddings, interesting_fact (weight 0.15) returns sub=0,
     # capping the achievable score at 0.90 (everything else perfect).
     result = score_pair(_mk_mentor(), _mk_mentee())
     assert result["weighted_total"] >= 0.85
