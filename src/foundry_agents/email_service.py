@@ -69,29 +69,13 @@ class MatchEmailService:
         flow_audience: Optional[str] = None,
         auth_mode: Optional[str] = None,
     ):
-        self.flow_url = flow_url or os.getenv("MATCH_EMAIL_FLOW_URL")
-        self.from_address = from_address or os.getenv("MATCH_EMAIL_FROM", DEFAULT_FROM)
-        # Audience the Power Automate flow validates against. Override via
-        # MATCH_EMAIL_FLOW_AUDIENCE if your flow expects a different one.
-        self.flow_audience = (
-            flow_audience
-            or os.getenv("MATCH_EMAIL_FLOW_AUDIENCE", DEFAULT_FLOW_AUDIENCE)
-        ).rstrip("/")
-        # How to authenticate to the flow:
-        #   "bearer" (default) — acquire an Entra access token and send
-        #                        Authorization: Bearer <token>
-        #   "none"             — send no auth header. Used when the flow
-        #                        trigger is "Anyone with the URL" (the
-        #                        URL itself is the secret).
-        #
-        # Note: ``self._auth_mode_init`` only captures the value at
-        # construction time. The effective ``auth_mode`` property re-reads
-        # the env var on every send so app-setting changes take effect
-        # without needing a process restart (avoids stale singletons).
-        self._auth_mode_init = self._normalize_auth_mode(
-            auth_mode or os.getenv("MATCH_EMAIL_FLOW_AUTH_MODE", "bearer")
-        )
-        self._auth_mode_override = auth_mode  # explicit ctor arg, if any
+        # Explicit ctor args win over env vars (used by tests). When None,
+        # the corresponding @property re-reads the env var on every access
+        # so SWA app-setting changes take effect without a worker restart.
+        self._flow_url_override = flow_url
+        self._from_address_override = from_address
+        self._flow_audience_override = flow_audience
+        self._auth_mode_override = auth_mode
 
         if not self.flow_url:
             logger.info(
@@ -102,6 +86,27 @@ class MatchEmailService:
         self._cached_token: Optional[str] = None
         self._token_expires_at: float = 0.0
         self._token_lock = threading.Lock()
+
+    @property
+    def flow_url(self) -> Optional[str]:
+        """Re-read env on every access so SWA appsettings changes take
+        effect without a worker restart (no stale singleton)."""
+        return self._flow_url_override or os.getenv("MATCH_EMAIL_FLOW_URL")
+
+    @property
+    def from_address(self) -> str:
+        return (
+            self._from_address_override
+            or os.getenv("MATCH_EMAIL_FROM", DEFAULT_FROM)
+        )
+
+    @property
+    def flow_audience(self) -> str:
+        raw = (
+            self._flow_audience_override
+            or os.getenv("MATCH_EMAIL_FLOW_AUDIENCE", DEFAULT_FLOW_AUDIENCE)
+        )
+        return raw.rstrip("/")
 
     @property
     def is_configured(self) -> bool:
