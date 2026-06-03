@@ -6,14 +6,21 @@ LRU cache. Used by :mod:`foundry_agents.scoring` to compute cosine
 similarity for free-form profile fields (hobbies, mentoring areas,
 interesting fact).
 
-Configuration (env vars, all required for embeddings to be enabled):
-  - ``AZURE_OPENAI_ENDPOINT`` — same Foundry account as the agents
-  - ``AZURE_OPENAI_API_KEY``  — optional if using managed identity
+Configuration (env vars):
+  - ``AZURE_OPENAI_ENDPOINT`` — same Foundry account as the agents (required)
   - ``AZURE_OPENAI_EMBEDDING_DEPLOYMENT`` — defaults to
     ``text-embedding-3-small``
+  - One of the following auth methods is required:
+      * ``AZURE_OPENAI_API_KEY`` — direct key auth (simplest)
+      * ``AZURE_AI_SP_TENANT_ID`` + ``AZURE_AI_SP_CLIENT_ID`` +
+        ``AZURE_AI_SP_CLIENT_SECRET`` — service-principal AAD auth
+        (matches the rest of the Foundry stack; required on SWA where
+        managed identity is unavailable to the Functions runtime)
+      * Otherwise we fall back to ``DefaultAzureCredential`` (useful for
+        local dev via ``az login``)
 
-If any required setting is missing the client logs once at startup
-and ``is_configured`` returns False; callers should fall back to a
+If no auth method is available the client logs a warning at startup and
+``is_configured`` returns False; callers should fall back to a
 non-semantic scoring path.
 """
 
@@ -30,6 +37,8 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_DEPLOYMENT = "text-embedding-3-small"
 DEFAULT_API_VERSION = "2024-12-01-preview"
+# Azure OpenAI / Cognitive Services AAD scope used by both SP and MI auth.
+_AAD_SCOPE = "https://cognitiveservices.azure.com/.default"
 # Cap the cache; embedding vectors are ~6 KB each at 1536 dims.
 _CACHE_MAX_ENTRIES = 4096
 
@@ -43,6 +52,9 @@ class EmbeddingClient:
         api_key: Optional[str] = None,
         deployment: Optional[str] = None,
         api_version: Optional[str] = None,
+        sp_tenant_id: Optional[str] = None,
+        sp_client_id: Optional[str] = None,
+        sp_client_secret: Optional[str] = None,
     ):
         self.endpoint = endpoint or os.getenv("AZURE_OPENAI_ENDPOINT")
         self.api_key = api_key or os.getenv("AZURE_OPENAI_API_KEY")
@@ -54,18 +66,71 @@ class EmbeddingClient:
             api_version
             or os.getenv("AZURE_OPENAI_API_VERSION", DEFAULT_API_VERSION)
         )
+        # Service-principal credentials (mirrors AZURE_AI_SP_* pattern
+        # used by orchestrator / repository / email_service).
+        self.sp_tenant_id = sp_tenant_id or os.getenv("AZURE_AI_SP_TENANT_ID")
+        self.sp_client_id = sp_client_id or os.getenv("AZURE_AI_SP_CLIENT_ID")
+        self.sp_client_secret = (
+            sp_client_secret or os.getenv("AZURE_AI_SP_CLIENT_SECRET")
+        )
         self._client = None  # lazy
         self._lock = threading.Lock()
 
         if not self.is_configured:
+            # Warning (not info): being unconfigured silently degrades
+            # match quality across the board — operators should see this.
+            logger.warning(
+                "EmbeddingClient: no usable auth method (need AZURE_OPENAI_ENDPOINT "
+                "plus one of AZURE_OPENAI_API_KEY or AZURE_AI_SP_{TENANT_ID,"
+                "CLIENT_ID,CLIENT_SECRET}). Semantic scoring will degrade to "
+                "token-based fallback."
+            )
+        else:
             logger.info(
-                "EmbeddingClient: AZURE_OPENAI_ENDPOINT / API_KEY not set — "
-                "semantic scoring will fall back to token-based"
+                "EmbeddingClient configured (endpoint=%s, deployment=%s, auth=%s)",
+                self.endpoint, self.deployment, self._auth_mode,
             )
 
     @property
+    def _has_sp_creds(self) -> bool:
+        return bool(self.sp_tenant_id and self.sp_client_id and self.sp_client_secret)
+
+    @property
+    def _auth_mode(self) -> str:
+        """Human-readable auth mode for logging. Reflects what
+        :attr:`client` will use when constructed."""
+        if self.api_key:
+            return "api_key"
+        if self._has_sp_creds:
+            return "service_principal"
+        return "default_credential"
+
+    @property
     def is_configured(self) -> bool:
-        return bool(self.endpoint and self.api_key)
+        """True iff we have an endpoint AND at least one auth method.
+
+        Auth methods, in precedence order: ``AZURE_OPENAI_API_KEY``,
+        ``AZURE_AI_SP_*`` triple, or ``DefaultAzureCredential`` (any
+        env-resolvable credential like ``az login``).
+
+        Note: we can't pre-validate ``DefaultAzureCredential`` without
+        actually requesting a token, so we optimistically report
+        configured when an endpoint is set and let the first embed call
+        surface auth errors.
+        """
+        if not self.endpoint:
+            return False
+        if self.api_key or self._has_sp_creds:
+            return True
+        # DefaultAzureCredential path: only treat as configured when the
+        # env hints at a usable credential (avoid noisy false positives
+        # in CI / isolated test runs).
+        return bool(
+            os.getenv("AZURE_CLIENT_ID")
+            or os.getenv("MSI_ENDPOINT")
+            or os.getenv("IDENTITY_ENDPOINT")
+            or os.getenv("AZURE_USERNAME")  # az login sets this on some platforms
+        )
 
     @property
     def client(self):
@@ -73,11 +138,31 @@ class EmbeddingClient:
             with self._lock:
                 if self._client is None:
                     from openai import AzureOpenAI
-                    self._client = AzureOpenAI(
-                        azure_endpoint=self.endpoint,
-                        api_key=self.api_key,
-                        api_version=self.api_version,
-                    )
+                    kwargs = {
+                        "azure_endpoint": self.endpoint,
+                        "api_version": self.api_version,
+                    }
+                    if self.api_key:
+                        kwargs["api_key"] = self.api_key
+                    else:
+                        # AAD-based auth — build a token provider callable.
+                        from azure.identity import (
+                            ClientSecretCredential,
+                            DefaultAzureCredential,
+                            get_bearer_token_provider,
+                        )
+                        if self._has_sp_creds:
+                            credential = ClientSecretCredential(
+                                self.sp_tenant_id,
+                                self.sp_client_id,
+                                self.sp_client_secret,
+                            )
+                        else:
+                            credential = DefaultAzureCredential()
+                        kwargs["azure_ad_token_provider"] = get_bearer_token_provider(
+                            credential, _AAD_SCOPE,
+                        )
+                    self._client = AzureOpenAI(**kwargs)
         return self._client
 
     def embed(self, text: str) -> Optional[list[float]]:
