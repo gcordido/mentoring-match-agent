@@ -18,8 +18,8 @@ from .models import (
 
 
 DEFAULT_CSV_PATH = (
-    "/Users/gcordido/Library/CloudStorage/OneDrive-Microsoft/Documents/"
-    "Clawpilot/SOMOS Mentorship Program - 2026 Mentor Sign Up responses.csv"
+    "/Users/gcordido/Desktop/"
+    "SOMOS Mentorship Program - 2026 Mentor Sign Up (1-104).csv"
 )
 
 
