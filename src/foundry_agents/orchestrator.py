@@ -15,6 +15,7 @@ import concurrent.futures
 import json
 import logging
 import os
+import re
 import threading
 import time
 from typing import Optional
@@ -60,6 +61,35 @@ _AMBIGUOUS_KEYWORDS = {
     "can you explain", "how does it work", "what do you mean",
     "hmm", "hm", "let me think", "thinking", "perhaps",
 }
+
+# Permissive affirmation regex. Matches replies that *open* with an
+# affirmation pattern — covers natural variants the keyword set doesn't
+# (drawn-out spellings, emoji, casual interjections). Anchored at the
+# start so a reply like "no, sure I'm kidding" isn't caught as YES; the
+# decline check runs first anyway.
+_AFFIRM_PATTERN = re.compile(
+    r"^("
+    r"y+(e+(s+|p+|a+h*)?|u+p+|a+|o+|ass+)"          # y, ya, yo, yas, yass, yes, yep, yup, yeah
+    r"|sure|absolutely|definitely|of\s+cou?rse"
+    r"|ok+|kk+|k|aye|aight|alright|ight"
+    r"|mhmm*|uh+[-\s]?u?h+|mm+h*"
+    r"|cool|word|bet|fine|good|great"
+    r"|i'?m\s+(in|down|game|ready)"
+    r"|count\s+me\s+in|let'?s\s+(go|do\s+it|roll|start)"
+    r"|go\s+(ahead|for\s+it)"
+    r"|do\s+it|please|ready|totally"
+    r"|si|claro|por\s+supuesto|dale|vale"
+    r"|💯|👍|✅|🙌|👌|🆗"
+    r")",
+    re.IGNORECASE | re.UNICODE,
+)
+
+# Negation veto — if any of these appear as a whole word, an
+# otherwise-affirmative-looking reply is NOT consent.
+_NEGATION_PATTERN = re.compile(
+    r"\b(no|not|nope|nah|never|pass|decline|refuse|cant|can't|won't|wont)\b",
+    re.IGNORECASE,
+)
 
 # Conversation stages
 STAGE_INTAKE = "intake"
@@ -232,31 +262,65 @@ class MentoringOrchestrator:
             self._mentee_ids.pop(user_id, None)
 
     def _classify_consent(self, message: str) -> str:
-        """Classify whether a message is consent, decline, or ambiguous.
+        """Classify a user reply to the consent question.
 
-        Returns 'yes', 'no', or 'unclear'.
-        Uses a fast-path keyword check first, then falls back to an LLM call.
+        Returns ``'yes'``, ``'no'``, or ``'unclear'``. The classifier is
+        intentionally permissive about YES — the goal is to recognise
+        *any* affirmation that implies "let's move forward", not just a
+        closed set of words. Layers, in order:
+
+        1. **Decline first.** Any reply that contains an explicit
+           negation/decline is treated as NO. Zero tolerance for false
+           positives here — we never want to move forward when the user
+           said no.
+        2. **Genuine ambiguity.** Replies that are questions or contain
+           explicit hesitation markers go to UNCLEAR so we can re-ask.
+        3. **Permissive affirmation.** Keyword set, lenient phrase
+           match, *and* a regex heuristic for affirmation patterns
+           (``y…``, ``mhm``, ``aye``, emoji, etc.). Any of these wins,
+           provided no negation is present.
+        4. **LLM fallback.** Only invoked for natural-language replies
+           that didn't match the heuristics above. The prompt biases
+           toward YES on ambiguity (the user is already in chat and
+           opted in; the worst case is they bail in the next turn).
         """
-        normalized = message.lower().strip().rstrip("!.,?")
-        if normalized in _CONSENT_KEYWORDS:
-            return "yes"
-        if normalized in _DECLINE_KEYWORDS:
-            return "no"
-        if normalized in _AMBIGUOUS_KEYWORDS:
+        if not message:
             return "unclear"
 
-        # Lenient fast-path: check if the message contains any consent/decline
-        # keyword as a whole phrase. Decline checked first so "no, not sure"
-        # isn't misclassified as consent because of "sure".
-        padded = f" {normalized} "
-        if any(f" {kw} " in padded for kw in _AMBIGUOUS_KEYWORDS):
+        normalized = message.lower().strip()
+        if not normalized:
             return "unclear"
+
+        stripped = normalized.rstrip("!.,?…")
+        padded = f" {stripped} "
+
+        # 1. Explicit decline — strict, runs first.
+        if stripped in _DECLINE_KEYWORDS:
+            return "no"
         if any(f" {kw} " in padded for kw in _DECLINE_KEYWORDS):
             return "no"
+
+        # 2. Ambiguous / question-asking.
+        if stripped in _AMBIGUOUS_KEYWORDS:
+            return "unclear"
+        if any(f" {kw} " in padded for kw in _AMBIGUOUS_KEYWORDS):
+            return "unclear"
+        # Reply ends in a question mark but doesn't open with an
+        # affirmation ("ok?" should still count as yes, "what's this?"
+        # should be unclear).
+        if normalized.endswith("?") and not _AFFIRM_PATTERN.match(stripped):
+            return "unclear"
+
+        # 3. Permissive affirmation: keyword set, phrase match, regex.
+        if stripped in _CONSENT_KEYWORDS:
+            return "yes"
         if any(f" {kw} " in padded for kw in _CONSENT_KEYWORDS):
             return "yes"
+        if _AFFIRM_PATTERN.match(stripped) and not _NEGATION_PATTERN.search(stripped):
+            return "yes"
 
-        # LLM classification for natural language consent
+        # 4. LLM fallback for natural language ("I think so", "sounds
+        #    great let's do it", etc.). Permissive prompt: bias to YES.
         try:
             from openai import AzureOpenAI
 
@@ -271,12 +335,25 @@ class MentoringOrchestrator:
                     {
                         "role": "system",
                         "content": (
-                            "You are a consent classifier. The user was asked: "
-                            '"Can I ask you a few questions to find your perfect match?" '
-                            "Classify the user's reply as YES (they agree/consent), "
-                            "NO (they explicitly decline), "
-                            "or UNCLEAR (they are unsure, asking questions, or said something unrelated). "
-                            "Respond with exactly one word: YES, NO, or UNCLEAR."
+                            "You are a consent classifier for an opt-in mentoring "
+                            "intake chat. The user was asked: "
+                            '"Can I ask you a few questions to find your perfect '
+                            'match?" Classify their reply.\n\n'
+                            "- YES: ANY affirmation, willingness, agreement, or "
+                            "casual assent — including informal replies like "
+                            "'yup', 'k', 'sure why not', 'go for it', 'mhm', "
+                            "'aight', emojis like 👍 ✅, or anything that implies "
+                            "they're ready to start.\n"
+                            "- NO: an explicit refusal, decline, or 'not now / "
+                            "not interested'. Only classify NO when there is no "
+                            "doubt the user is declining.\n"
+                            "- UNCLEAR: only when the user is genuinely asking a "
+                            "clarifying question, saying something off-topic, or "
+                            "expressing real hesitation.\n\n"
+                            "When in doubt between YES and UNCLEAR, prefer YES — "
+                            "the user is already engaged and can opt out in the "
+                            "next turn. Respond with exactly one word: YES, NO, "
+                            "or UNCLEAR."
                         ),
                     },
                     {"role": "user", "content": message},
@@ -284,7 +361,9 @@ class MentoringOrchestrator:
                 max_tokens=5,
                 temperature=0,
             )
-            answer = (completion.choices[0].message.content or "").strip().upper().rstrip(".,!?")
+            answer = (
+                completion.choices[0].message.content or ""
+            ).strip().upper().rstrip(".,!?")
             if answer.startswith("YES"):
                 return "yes"
             elif answer.startswith("NO"):
@@ -292,7 +371,11 @@ class MentoringOrchestrator:
             else:
                 return "unclear"
         except Exception:
-            return "unclear"  # Default to unclear on error
+            logger.warning(
+                "Consent LLM classifier unavailable; defaulting to 'unclear'",
+                exc_info=True,
+            )
+            return "unclear"
 
     # ------------------------------------------------------------------
     # Message processing

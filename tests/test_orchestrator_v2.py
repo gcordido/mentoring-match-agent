@@ -69,11 +69,28 @@ class TestConsentClassification:
     def test_consent_yup_variants(self, orchestrator):
         # Regression: "Yup" was previously missing from the keyword set,
         # so the fast path missed and the LLM fallback could misclassify
-        # it as "unclear", leaving the user stuck in intake.
-        for variant in ["yup", "Yup", "Yup!", "YUP", "ya", "yass"]:
+        # it as "unclear", leaving the user stuck in intake. The
+        # classifier is now intent-based and accepts any affirmation.
+        for variant in [
+            "yup", "Yup", "Yup!", "YUP", "ya", "yass",
+            "yo", "yeahhh", "yessir", "yepp", "yuppers",
+            "mhm", "uh huh", "aight", "ight", "k", "kk",
+            "go for it", "let's roll", "i'm in", "count me in",
+            "💯", "👍", "✅",
+        ]:
             assert orchestrator._classify_consent(variant) == "yes", (
                 f"{variant!r} should classify as 'yes'"
             )
+
+    def test_consent_decline_still_wins(self, orchestrator):
+        # Negation veto: a decline reply must still be NO.
+        for variant in ["no thanks", "not now", "nah I'm good", "no way"]:
+            assert orchestrator._classify_consent(variant) == "no", (
+                f"{variant!r} should classify as 'no'"
+            )
+
+    def test_consent_question_marker_is_unclear(self, orchestrator):
+        assert orchestrator._classify_consent("what is this?") == "unclear"
 
     def test_consent_no_keyword(self, orchestrator):
         assert orchestrator._classify_consent("no") == "no"
