@@ -66,6 +66,15 @@ class TestConsentClassification:
     def test_consent_yes_with_whitespace(self, orchestrator):
         assert orchestrator._classify_consent("  sure  ") == "yes"
 
+    def test_consent_yup_variants(self, orchestrator):
+        # Regression: "Yup" was previously missing from the keyword set,
+        # so the fast path missed and the LLM fallback could misclassify
+        # it as "unclear", leaving the user stuck in intake.
+        for variant in ["yup", "Yup", "Yup!", "YUP", "ya", "yass"]:
+            assert orchestrator._classify_consent(variant) == "yes", (
+                f"{variant!r} should classify as 'yes'"
+            )
+
     def test_consent_no_keyword(self, orchestrator):
         assert orchestrator._classify_consent("no") == "no"
 

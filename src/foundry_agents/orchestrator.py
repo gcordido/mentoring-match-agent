@@ -35,11 +35,15 @@ TOOL_CALL_TIMEOUT = 30
 
 # Fast-path consent keywords (checked before LLM call)
 _CONSENT_KEYWORDS = {
-    "yes", "yeah", "yep", "sure", "ok", "okay", "y", "yea",
+    "yes", "yeah", "yep", "yup", "yupp", "ya", "yass", "yas",
+    "sure", "ok", "okay", "k", "kk", "y", "yea",
     "absolutely", "definitely", "of course", "let's go", "lets go",
     "go ahead", "i agree", "sounds good", "si", "please", "ready",
     "let's do it", "lets do it", "i consent", "for sure", "why not",
     "i'm down", "im down", "bet", "down", "totally",
+    "i'm in", "im in", "count me in", "let's roll", "lets roll",
+    "affirmative", "roger", "uh huh", "uhuh", "mhm", "mhmm",
+    "do it", "go for it", "100", "100%", "fine", "alright", "aight",
 }
 
 # Fast-path decline keywords
@@ -433,13 +437,20 @@ class MentoringOrchestrator:
                             "If you change your mind, just come back anytime. 😊"
                         )
                     else:
-                        # Unclear / ambiguous
+                        # Unclear / ambiguous — re-explain *and* tell the
+                        # user exactly what reply we're expecting so they
+                        # aren't left guessing.
                         return (
-                            "Great question! The HOLA/SOMOS Mentoring Program pairs you with "
-                            "a Microsoft mentor who shares your interests and background. "
-                            "I'll ask you a few fun questions about your hobbies, goals, and "
-                            "what you're looking for — then we'll find your perfect match!\n\n"
-                            "Would you like to get started?"
+                            "Just to make sure I caught that — I'm looking for a "
+                            "**yes** or **no** so I know how to proceed. 🙂\n\n"
+                            "Quick recap: the HOLA/SOMOS Mentoring Program pairs "
+                            "you with a Microsoft mentor who shares your "
+                            "interests and background. I'll ask a few fun "
+                            "questions about your hobbies, goals, and what "
+                            "you're looking for — then we'll find your perfect "
+                            "match!\n\n"
+                            "Reply **yes** to get started, or **no** if you'd "
+                            "rather not right now."
                         )
 
         agent = self._get_agent_for_stage(stage)
