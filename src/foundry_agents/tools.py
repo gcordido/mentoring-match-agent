@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import logging
 from datetime import datetime
 from typing import Optional
 
@@ -29,6 +30,8 @@ MAX_STRING_LENGTH = 500
 MAX_LIST_ITEMS = 10
 MAX_LIST_ITEM_LENGTH = 200
 EMAIL_PATTERN = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
+
+logger = logging.getLogger(__name__)
 
 
 def _json_default(obj):
@@ -85,6 +88,14 @@ class MentorTools:
             from .embeddings import embed_profile_fields, get_default_embedding_client
             client = get_default_embedding_client()
             if not client.is_configured:
+                # Already warned once at client construction; mention the
+                # specific profile so log search can correlate which
+                # profile saves degraded.
+                logger.warning(
+                    "Embedding skipped for profile id=%s (EmbeddingClient "
+                    "not configured) — match score will use token fallback",
+                    getattr(profile, "id", "<no-id>"),
+                )
                 return
             embeddings = embed_profile_fields(
                 client,
@@ -94,9 +105,24 @@ class MentorTools:
             )
             for field, value in embeddings.items():
                 setattr(profile, field, value)
+            # One audit line per save so we can verify in production logs
+            # which fields actually got an embedding.
+            populated = [k for k, v in embeddings.items() if v]
+            logger.info(
+                "Embeddings populated for profile id=%s: %s",
+                getattr(profile, "id", "<no-id>"),
+                populated or "none",
+            )
         except Exception:
-            # Never let embedding failure break profile save.
-            pass
+            # Never let embedding failure break profile save — but DO
+            # surface it. Previously this was silently swallowed and the
+            # only symptom was depressed match scores in prod.
+            logger.warning(
+                "Embedding population failed for profile id=%s — match "
+                "score will use token fallback",
+                getattr(profile, "id", "<no-id>"),
+                exc_info=True,
+            )
 
     async def get_available_mentors(self) -> str:
         """

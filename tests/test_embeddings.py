@@ -25,6 +25,66 @@ class TestIsConfigured:
         c = EmbeddingClient(endpoint="https://x", api_key="k")
         assert c.is_configured is True
 
+    def test_configured_with_service_principal_no_api_key(self, monkeypatch):
+        monkeypatch.delenv("AZURE_OPENAI_API_KEY", raising=False)
+        c = EmbeddingClient(
+            endpoint="https://x",
+            sp_tenant_id="t", sp_client_id="c", sp_client_secret="s",
+        )
+        assert c.is_configured is True
+        assert c._auth_mode == "service_principal"
+
+    def test_api_key_wins_over_sp_when_both_present(self):
+        c = EmbeddingClient(
+            endpoint="https://x", api_key="k",
+            sp_tenant_id="t", sp_client_id="c", sp_client_secret="s",
+        )
+        assert c._auth_mode == "api_key"
+
+    def test_partial_sp_creds_not_enough(self, monkeypatch):
+        # Strip env so partials don't get filled in from .env during local runs.
+        for v in ("AZURE_OPENAI_API_KEY", "AZURE_AI_SP_TENANT_ID",
+                  "AZURE_AI_SP_CLIENT_ID", "AZURE_AI_SP_CLIENT_SECRET",
+                  "AZURE_CLIENT_ID", "MSI_ENDPOINT", "IDENTITY_ENDPOINT",
+                  "AZURE_USERNAME"):
+            monkeypatch.delenv(v, raising=False)
+        c = EmbeddingClient(
+            endpoint="https://x",
+            sp_tenant_id="t", sp_client_id="c",  # missing secret
+        )
+        assert c.is_configured is False
+
+
+class TestClientConstruction:
+    """Verify the right AzureOpenAI kwargs are produced for each auth mode."""
+
+    def test_api_key_path_passes_api_key(self):
+        c = EmbeddingClient(endpoint="https://x", api_key="my-key")
+        with patch("openai.AzureOpenAI") as mock_oai:
+            _ = c.client
+        kwargs = mock_oai.call_args.kwargs
+        assert kwargs["api_key"] == "my-key"
+        assert "azure_ad_token_provider" not in kwargs
+
+    def test_sp_path_passes_token_provider(self, monkeypatch):
+        monkeypatch.delenv("AZURE_OPENAI_API_KEY", raising=False)
+        c = EmbeddingClient(
+            endpoint="https://x",
+            sp_tenant_id="t", sp_client_id="c", sp_client_secret="s",
+        )
+        with patch("openai.AzureOpenAI") as mock_oai, \
+             patch("azure.identity.ClientSecretCredential") as mock_cred, \
+             patch("azure.identity.get_bearer_token_provider",
+                   return_value="<provider>") as mock_provider:
+            _ = c.client
+        mock_cred.assert_called_once_with("t", "c", "s")
+        # provider receives (credential, scope)
+        assert mock_provider.call_args.args[1] == \
+            "https://cognitiveservices.azure.com/.default"
+        kwargs = mock_oai.call_args.kwargs
+        assert kwargs.get("azure_ad_token_provider") == "<provider>"
+        assert "api_key" not in kwargs
+
 
 class TestCanonicalize:
     def test_list_to_sentence_form(self):
