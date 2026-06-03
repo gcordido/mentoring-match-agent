@@ -1,0 +1,17 @@
+{
+    "type": "object",
+    "properties": {
+        "menteeEmail": {
+            "type": "string"
+        },
+        "mentorEmail": {
+            "type": "string"
+        },
+        "emailSubject": {
+            "type": "string"
+        },
+        "emailBody": {
+            "type": "string"
+        }
+    }
+}
