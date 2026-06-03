@@ -1,6 +1,6 @@
 # Mentoring Match Agent - Progress Document
 
-> **Last Updated:** 2026-05-20T15:30:00-07:00
+> **Last Updated:** 2026-06-02T19:13:00-07:00
 > **Project Location:** `/Users/gcordido/Local Documents/Projects/2026/mentoring-match-agent`
 > **GitHub Repo:** https://github.com/gcordido/mentoring-match-agent (private)
 > **Live URL:** https://agreeable-sky-04ee0710f.7.azurestaticapps.net
@@ -35,6 +35,12 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 | 2026-05-19 | Service-auth split from EasyAuth | `AZURE_CLIENT_ID`/`_SECRET` reserved for SWA user sign-in (bot app `91abd902-...`); new SP `mentoring-match-swa-sp` (`e3798706-...`) for Foundry/Cosmos via `AZURE_AI_SP_*` env vars. SWA Managed Functions can't acquire managed identity tokens (sandboxed runtime), hence SP. |
 | 2026-05-20 | `CosmosRepository` honours `AZURE_AI_SP_*` | Mirrors orchestrator auth so writes (e.g., `save_mentee_profile`) succeed in production. |
 | 2026-05-20 | Consent classifier hardened + confirmation gate before matching | Multi-word phrases ("sure thing", "no thanks") now match; LLM fallback no longer truncates "UNCLEAR". Profile→matching transition now prompts for explicit confirmation before the matching agent runs. |
+| 2026-05-26 | Foundry **v2 agent stack** alongside v1 behind `USE_FOUNDRY_V2` flag | New `azure-ai-projects>=2.0` + OpenAI **Responses API** (conversations instead of threads, `responses.create` instead of runs polling, `create_version` + `PromptAgentDefinition` instead of `create_agent`). New `MentoringOrchestratorV2` mirrors v1 state machine but uses synchronous tool-call loop. Models switched: `gpt-5-mini` for intake + profile_builder, `gpt-5.2` for matching. v2 flag flipped on globally — v1 retained as instant rollback. |
+| 2026-05-28 | Profile builder: one question at a time + never expose internal IDs | Replaced "ask 1-2 questions at a time" / "group related questions" with explicit single-question rule. Added ID-non-disclosure rule on both profile and matching agents. |
+| 2026-06-01 → 2026-06-02 | **Match-notification emails** via Power Automate flow (4 iterations to land) | Iteration history: (1) static bearer plan abandoned. (2) User-Entra-auth tried — SWA strips `Authorization` header; (3) `/.auth/me` exposes no `access_token` by default; loginParameters scope change locked out login (reverted). (4) Path A (server-managed-identity) blocked — Power Automate Service has no app-only permissions, only delegated. (5) Cross-tenant SP attempted but `MisMatchingOAuthClaims` (flow tid 72f988…, our MI tid edca8f7b…); blocked by tenant separation + Microsoft tenant app-reg ban. (6) **Final: "Anyone with the URL"** flow trigger + `MATCH_EMAIL_FLOW_AUTH_MODE=none`. Daemon-thread POST, never blocks chat, `email_status`/`email_sent_at`/`email_error` audit trail on Match record. URL is a SAS-signed credential and is provably never logged. |
+| 2026-06-02 | **Semantic match scoring** (`deterministic-v2`) | Cosine similarity replaces literal/token matching for `hobbies` + `mentoring_areas`; new `interesting_fact` factor (semantic-only) added at weight 0.10. Re-balanced weights still sum to 1.0. Embeddings (`text-embedding-3-small`, 1536d) precomputed at profile-save time and stored on Cosmos docs; in-process LRU cache; cosine math is pure-python. Fallback to v1 token matching when an embedding is missing. All existing mentors backfilled via `scripts/backfill_embeddings.py`. |
+| 2026-06-02 | Mentor seed bumped to 104 (added Ricardo Saenz Barragan) | Surgical insert of one new CSV row — preserves the 103 existing mentor embeddings (no re-embed cost). Seed script default CSV path updated to `(1-104).csv` for future re-seeds. |
+| 2026-06-02 | Weight rebalance: `interesting_fact` ↑ 0.10→0.15, `mentoring_areas` ↓ 0.15→0.10 | `interesting_fact` is the only fully-semantic factor and proved to be a high-signal differentiator in observed matches (often identical concepts across mentor/mentee). Sum still 1.0. No code changes elsewhere — `WEIGHTS` is the single source of truth. |
 
 ---
 
@@ -126,7 +132,7 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 |------|--------|------|-------|
 | Replace SAMPLE_MENTORS with CSV loader | ✅ Done | 2026-05-18 | `src/data/seed.py` parses SOMOS 2026 Mentor Sign Up CSV; path overridable via `MENTORS_CSV_PATH` |
 | Grant Cosmos Data Contributor RBAC to local user | ✅ Done | 2026-05-18 | Built-in role `00000000-0000-0000-0000-000000000002` assigned to `gcordido@microsoft.com` on `cosmos-7ixoc6nkkn3ho` |
-| Seed Cosmos DB with real mentors | ✅ Done | 2026-05-18 | 91/91 mentors seeded; all have available capacity; closes #18 |
+| Seed Cosmos DB with real mentors | ✅ Done | 2026-05-18 | 91/91 mentors seeded initially; now 104 (incl. all with semantic embeddings as of 2026-06-02); closes #18 |
 
 ### Phase 6: Credentials & AI Foundry
 | Task | Status | Date | Notes |
@@ -151,6 +157,47 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 | Assign RBAC roles | ✅ Done | 2026-03-19 | SWA identity: Azure AI Developer (hub+project), Cosmos DB Data Contributor, OpenAI User |
 | Deploy and verify | ✅ Done | 2026-03-19 | `/api/health` 200, auth enforced, 3/3 tests pass, clean requirements |
 
+### Phase 10: Foundry v2 Agent Stack (Responses API) 🆕
+| Task | Status | Date | Notes |
+|------|--------|------|-------|
+| Research v2 (azure-ai-projects 2.0 + Responses API) | ✅ Done | 2026-05-26 | Conversations replace threads, responses replace runs polling, `create_version` + `PromptAgentDefinition` replace `create_agent`. Classic stack retires 2027-03-31. |
+| New Foundry project `mentoring-v2` | ✅ Done | 2026-05-26 | Sibling project under existing `mentoring-match-foundry` (account already kind=AIServices). |
+| `orchestrator_v2.py` with synchronous tool-call loop | ✅ Done | 2026-05-26 | Mirrors v1 state machine. Reuses `MentorTools` dispatcher; preserves stage-transition side effects on `save_mentee_profile` + `create_match`. |
+| `USE_FOUNDRY_V2` feature flag in `orchestrator_factory.py` | ✅ Done | 2026-05-26 | Default off; flipped on globally 2026-05-28. v1 kept as instant rollback. |
+| Provision v2 agents via `scripts/provision_agents_v2.py` | ✅ Done | 2026-05-26 | `intake-agent-v2`, `profile-builder-v2`, `matching-agent-v2` (hyphens — v2 API rejects underscores). |
+| Model split | ✅ Done | 2026-05-26 | `gpt-5-mini` for intake + profile_builder (cheap classifier / Q&A), `gpt-5.2` for matching (multi-step reasoning). |
+| Tests | ✅ Done | 2026-05-26 | 25 new tests, full suite 103/103 → green after v2. |
+| Production cutover | ✅ Done | 2026-05-26 | `USE_FOUNDRY_V2=true` on SWA. v1 traffic = 0. |
+| Profile builder prompt tightening | ✅ Done | 2026-05-28 | Exactly one question per turn; never expose internal IDs (commit `d2ae527`). Re-versioned both agents in Foundry portal. |
+
+### Phase 11: Match-Notification Emails (Power Automate flow) 🆕
+| Task | Status | Date | Notes |
+|------|--------|------|-------|
+| `Match` model: `email_status` / `email_sent_at` / `email_error` | ✅ Done | 2026-06-01 | Backward-compatible defaults; Cosmos schemaless so no migration. |
+| `repository.update_match_email_status` | ✅ Done | 2026-06-01 | Best-effort patch from background thread; swallows missing-match errors. |
+| `MatchEmailService` (daemon-thread POST + status write-back) | ✅ Done | 2026-06-01 | Fire-and-forget — never blocks chat. URL + token redacted from all error paths (3 tests lock this in). |
+| Initial user-Entra-auth attempt | ❌ Blocked | 2026-06-01 | SWA Managed Functions strip `Authorization`; `/.auth/me` has no `access_token`; adding loginParameters scope locked out login (reverted). |
+| Managed-identity (Path A) attempt | ❌ Blocked | 2026-06-02 | Power Automate Service exposes only delegated permissions — no app-only token possible. |
+| Cross-tenant SP attempt | ❌ Blocked | 2026-06-02 | Flow tid (`72f988…` Microsoft corp) ≠ SWA tid (`edca8f7b…`); `MisMatchingOAuthClaims`. Tenant separation + Microsoft tenant blocks app-reg creation. |
+| **Final: `MATCH_EMAIL_FLOW_AUTH_MODE=none` + Anyone-with-URL flow trigger** | ✅ Done | 2026-06-02 | SAS-signed URL acts as the credential. All four flow-config env vars (`url`, `audience`, `from`, `auth_mode`) re-read on every send so SWA app-settings changes take effect without worker recycle. |
+| Frontend redaction of dead user-token plumbing | ✅ Done | 2026-06-02 | Removed `/.auth/me` cache + `X-User-AAD-Token` header (server-side handles auth now). |
+| Tests | ✅ Done | 2026-06-02 | 19 email tests covering every status branch, URL/token redaction, auth-mode toggle. Full suite 124/124. |
+| Production deploy + live-test | ✅ Done | 2026-06-02 | Email arrives at both mentee + mentor in `To:` line; `email_status=sent` written to Cosmos. |
+
+### Phase 12: Semantic Match Scoring (`deterministic-v2`) 🆕
+| Task | Status | Date | Notes |
+|------|--------|------|-------|
+| Deploy `text-embedding-3-small` on Foundry account | ✅ Done | 2026-06-02 | 1536d, GlobalStandard 50 capacity, alongside `gpt-5.2` + `gpt-5-mini`. |
+| `Mentor/MenteeProfile`: add `hobbies_embedding`, `mentoring_areas_embedding`, `interesting_fact_embedding` | ✅ Done | 2026-06-02 | All `Optional[list[float]]`, backward-compatible. |
+| `EmbeddingClient` (lazy AzureOpenAI, in-process LRU, cosine_similarity with FP clamping) | ✅ Done | 2026-06-02 | `src/foundry_agents/embeddings.py`. Falls back gracefully if `AZURE_OPENAI_*` env unset. |
+| `scoring.py` bumped to `deterministic-v2` | ✅ Done | 2026-06-02 | Semantic cosine for `hobbies`/`mentoring_areas` with fallback to v1 token logic when embedding missing. New `interesting_fact` factor (semantic-only). Re-balanced weights still sum to 1.0: business_function 0.25, hobbies 0.20, location 0.15, mentoring_areas 0.15, personal_connection 0.10, interesting_fact 0.10, education 0.05. Semantic floor 0.30 + linear stretch to 0.95 so noise doesn't get free points. |
+| `tools.save_mentee_profile` auto-embeds on save | ✅ Done | 2026-06-02 | Best-effort: embedding failure never blocks profile save. |
+| `scripts/backfill_embeddings.py` for existing data | ✅ Done | 2026-06-02 | Idempotent — skips records with all 3 fields populated unless `--force`. |
+| Backfill all existing mentors | ✅ Done | 2026-06-02 | 103/103 mentors embedded successfully. |
+| Add mentor #104 (Ricardo Saenz Barragan) | ✅ Done | 2026-06-02 | Surgical insert preserving existing embeddings. **Current count: 104 mentors, all with embeddings.** |
+| Tests | ✅ Done | 2026-06-02 | +26 new (15 embeddings + 11 semantic scoring). Full suite 150/150. |
+| Production deploy | ✅ Done | 2026-06-02 | PR #43 + #44 merged, CI green, `/api/health` 200. Next match uses semantic scoring. |
+
 ---
 
 ## Pending Tasks 🔲
@@ -164,7 +211,7 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 ### Untracked Follow-ups
 | Task | Priority | Notes |
 |------|----------|-------|
-| Email notifications on match | High | `feature/email-notifications` branch has `EmailNotificationService` built (Graph `/me/sendMail`). Blocked: corporate tenant blocks device code; need Outlook MCP or in-tenant app reg. |
+| Email notifications on match | ✅ Done | Shipped 2026-06-02 via Power Automate flow + server-side POST. See Phase 11. |
 | Remove `/api/diag` endpoint | **High** (pre-public) | Leaks env-var presence + stack traces. See `src/api/function_app.py`. |
 | Rotate SP secret `e3798706-...` | High | Secret was emitted in tool output during 2026-05-19 troubleshooting. |
 | Restore `azd provision` cleanly | Medium | `AZURE_AI_SP_*` + `AZURE_CLIENT_ID/SECRET` are currently set imperatively via `az staticwebapp appsettings set`. Bicep/azd hook should set them so a clean re-provision works. |
@@ -199,10 +246,14 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 
 ## Next Immediate Action
 
-**Pre-public hardening:**
-1. Remove `/api/diag` debug endpoint from `src/api/function_app.py`.
-2. Rotate the SP secret for `mentoring-match-swa-sp` (`e3798706-...`) and update `AZURE_AI_SP_CLIENT_SECRET` on the SWA.
-3. Bake `AZURE_AI_SP_*` and EasyAuth credentials into Bicep / azd post-provision hook so `azd up` from scratch produces a working deployment without manual `az staticwebapp appsettings set`.
+**Status:** all major shipped work is live in production (Foundry v2, match emails, semantic scoring, 104 mentors with embeddings).
+
+**Remaining hygiene before going wider:**
+1. Remove `/api/diag` + `/api/diag_email` debug endpoints from `src/api/function_app.py` (both leak env-var presence, stack traces, token claims). Useful during this rollout, dangerous in production.
+2. Decide on stance for the orphaned `MATCH_EMAIL_SP_*` SWA app settings (they were set during the cross-tenant SP attempt, are now unused with `MATCH_EMAIL_FLOW_AUTH_MODE=none`). Currently deleted via `az staticwebapp appsettings delete` 2026-06-02 — verify they stay deleted.
+3. Rotate the SP secret for `mentoring-match-swa-sp` (`e3798706-...`) and update `AZURE_AI_SP_CLIENT_SECRET` on the SWA.
+4. Bake `AZURE_AI_SP_*` and EasyAuth credentials into Bicep / azd post-provision hook so `azd up` from scratch produces a working deployment without manual `az staticwebapp appsettings set`.
+5. Delete v1 orchestrator (`src/foundry_agents/orchestrator.py`) + drop `azure-ai-agents` dep + delete the 3 classic agents in the old project. v2 has been serving prod since 2026-05-26 with no regressions.
 
 **Then:** Tackle [#31](https://github.com/gcordido/mentoring-match-agent/issues/31) (content safety for consent inputs) or kick off [#20](https://github.com/gcordido/mentoring-match-agent/issues/20) (configurable matching platform epic).
 
@@ -336,12 +387,35 @@ python -m src.data.seed
 
 ## Recent Milestone
 
-**COMPLETED: Issue #18 — Seed Cosmos DB with real mentors (2026-05-18)**
+**COMPLETED: Phase 12 — Semantic match scoring + mentor #104 (2026-06-02)**
+
+- Deployed `text-embedding-3-small` on Foundry account `mentoring-match-foundry`.
+- New `MatchEmailService` is fire-and-forget on a daemon thread; URL + tokens never logged.
+- Scoring engine bumped to `deterministic-v2`: cosine similarity for `hobbies` + `mentoring_areas`; new `interesting_fact` factor (semantic-only, weight 0.10). All weights still sum to 1.0.
+- Backfilled all existing mentors (1536d embeddings on all 3 fields).
+- Added mentor #104 (Ricardo Saenz Barragan) with surgical insert (preserved existing embeddings).
+- Tests: 150/150. Live in production.
+
+**COMPLETED: Phase 11 — Match-notification emails (2026-06-02)**
+
+- 6-iteration journey landing on Power Automate `Anyone-with-URL` flow trigger + server-side POST.
+- Daemon-thread architecture so the "you're matched" message returns to the user with zero added latency.
+- Failed-email audit trail in Cosmos (`email_status`, `email_sent_at`, `email_error`) — admin can list `failed` rows and manually resend.
+- All flow-config env vars are re-read on every send (no warm-worker staleness).
+
+**COMPLETED: Phase 10 — Foundry v2 agent stack (2026-05-26)**
+
+- Migrated to `azure-ai-projects>=2.0` + OpenAI Responses API behind `USE_FOUNDRY_V2` flag, then flipped live.
+- Models: `gpt-5-mini` for intake + profile builder, `gpt-5.2` for matching.
+- Profile builder retrained: exactly one question per turn, never echoes internal IDs.
+- v1 orchestrator retained as instant rollback (zero v1 traffic since 2026-05-26).
+
+**COMPLETED: Issue #18 — Seed Cosmos DB with real mentors (2026-05-18, updated 2026-06-02)**
 
 - Replaced `SAMPLE_MENTORS` with a CSV loader in `src/data/seed.py`
-- Source: `SOMOS Mentorship Program - 2026 Mentor Sign Up responses.csv` (OneDrive, overridable via `MENTORS_CSV_PATH`)
+- Source: `SOMOS Mentorship Program - 2026 Mentor Sign Up (1-104).csv` (Desktop, overridable via `MENTORS_CSV_PATH`)
 - Granted `gcordido@microsoft.com` the Cosmos DB Built-in Data Contributor role on `cosmos-7ixoc6nkkn3ho`
-- 91/91 mentors seeded (68 Bachelor's, 22 Master's, 1 PhD; 63 SOMOS, 28 HOLA; 87 open to in-person)
+- **Current count: 104 mentors**, all with 1536-dim semantic embeddings
 - Stable IDs (`mentor-{alias}`) + upsert make re-seeds idempotent
 
 **COMPLETED: Issue #17 — SDK migration to azure-ai-agents (2026-03-19)**
