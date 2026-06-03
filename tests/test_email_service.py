@@ -88,7 +88,9 @@ class TestBuildBody:
         )
         assert "Alex" in body and "Pat" in body
         assert "hiking and Python" in body
-        assert body.strip().startswith("<html>")
+        # Body uses <br> for line breaks; no full HTML wrapper.
+        assert "<br>" in body
+        assert "<html>" not in body and "<body" not in body
 
     def test_explanation_is_html_escaped(self):
         svc = MatchEmailService(flow_url="https://x")
@@ -102,18 +104,18 @@ class TestBuildBody:
 
 class TestBuildPayload:
     def test_payload_matches_flow_schema(self):
-        svc = MatchEmailService(
-            flow_url="https://x", from_address="somosleads@microsoft.com",
-        )
+        svc = MatchEmailService(flow_url="https://x")
         payload = svc._build_payload(
             _make_mentee(email="a@x.com"),
             _make_mentor(email="b@x.com"),
             "fit",
         )
-        assert set(payload.keys()) >= {"to", "subject", "body", "from"}
-        assert payload["to"] == "a@x.com,b@x.com"
-        assert payload["from"] == "somosleads@microsoft.com"
-        assert "matched" in payload["subject"].lower()
+        assert set(payload.keys()) == {
+            "menteeEmail", "mentorEmail", "emailSubject", "emailBody",
+        }
+        assert payload["menteeEmail"] == "a@x.com"
+        assert payload["mentorEmail"] == "b@x.com"
+        assert "matched" in payload["emailSubject"].lower()
 
 
 # ----------------------------------------------------------------------
@@ -179,7 +181,12 @@ class TestSendMatchNotification:
         assert request.get_header("Authorization") == "Bearer MI_ACCESS_TOKEN"
         assert request.get_method() == "POST"
         sent_body = json.loads(request.data.decode("utf-8"))
-        assert "to" in sent_body and "subject" in sent_body and "from" in sent_body
+        assert (
+            "menteeEmail" in sent_body
+            and "mentorEmail" in sent_body
+            and "emailSubject" in sent_body
+            and "emailBody" in sent_body
+        )
 
         call = repo.update_match_email_status.call_args
         assert call.args[0] == "m1"

@@ -46,12 +46,23 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_FROM = "somosleads@microsoft.com"
 DEFAULT_FLOW_AUDIENCE = "https://service.flow.microsoft.com"
 HTTP_TIMEOUT_SECONDS = 10
 ERROR_MAX_CHARS = 500
 # Refresh the access token at most this often even if its expiry is far away.
 TOKEN_MIN_REFRESH_SKEW_SECONDS = 300
+
+
+def _mask_email(addr: str) -> str:
+    """Partially mask an email for logging: ``ana.garcia@microsoft.com`` -> ``a***a@microsoft.com``."""
+    if not addr or "@" not in addr:
+        return "<empty>" if not addr else "<invalid>"
+    local, _, domain = addr.partition("@")
+    if len(local) <= 2:
+        masked = local[:1] + "*"
+    else:
+        masked = f"{local[0]}***{local[-1]}"
+    return f"{masked}@{domain}"
 
 
 class MatchEmailService:
@@ -65,7 +76,6 @@ class MatchEmailService:
     def __init__(
         self,
         flow_url: Optional[str] = None,
-        from_address: Optional[str] = None,
         flow_audience: Optional[str] = None,
         auth_mode: Optional[str] = None,
     ):
@@ -73,7 +83,6 @@ class MatchEmailService:
         # the corresponding @property re-reads the env var on every access
         # so SWA app-setting changes take effect without a worker restart.
         self._flow_url_override = flow_url
-        self._from_address_override = from_address
         self._flow_audience_override = flow_audience
         self._auth_mode_override = auth_mode
 
@@ -92,13 +101,6 @@ class MatchEmailService:
         """Re-read env on every access so SWA appsettings changes take
         effect without a worker restart (no stale singleton)."""
         return self._flow_url_override or os.getenv("MATCH_EMAIL_FLOW_URL")
-
-    @property
-    def from_address(self) -> str:
-        return (
-            self._from_address_override
-            or os.getenv("MATCH_EMAIL_FROM", DEFAULT_FROM)
-        )
 
     @property
     def flow_audience(self) -> str:
@@ -238,18 +240,17 @@ class MatchEmailService:
     ) -> dict:
         """Build the JSON body for the Power Automate flow.
 
-        Matches the schema in ``src/flow/call.json``: to, subject, body,
-        from, importance.
+        Matches the schema in ``src/flow/call.json``: menteeEmail,
+        mentorEmail, emailSubject, emailBody. The flow itself is
+        responsible for the ``from`` address and importance.
         """
-        to_field = f"{mentee.email},{mentor.email}"
         subject = "🎉 You've been matched! HOLA/SOMOS Mentoring Program"
         body = self._build_body(mentee, mentor, explanation)
         return {
-            "to": to_field,
-            "subject": subject,
-            "body": body,
-            "from": self.from_address,
-            "importance": "Normal",
+            "menteeEmail": mentee.email,
+            "mentorEmail": mentor.email,
+            "emailSubject": subject,
+            "emailBody": body,
         }
 
     def _build_body(
@@ -258,38 +259,36 @@ class MatchEmailService:
         mentor: "MentorProfile",
         explanation: str,
     ) -> str:
-        """Build the HTML body. Reuses the agent's explanation verbatim."""
+        """Build the email body as an HTML fragment using ``<br>`` for line breaks.
+
+        Requires the flow's *Send an email (V2)* action to be set to
+        *Is HTML = Yes*. Outlook renders ``<br>`` as a line break and
+        treats the rest as plain text — no ``<html>``/``<body>`` wrapper
+        needed.
+        """
         mentee_first = mentee.name.split()[0] if mentee.name else "Mentee"
         mentor_first = mentor.name.split()[0] if mentor.name else "Mentor"
         # Escape the explanation lightly — it's authored by an LLM so we
-        # treat it as text rather than HTML.
+        # treat it as text rather than HTML. Newlines inside the
+        # explanation become <br> too.
         from html import escape
         explanation_html = escape(explanation).replace("\n", "<br>")
 
-        return f"""\
-<html><body style="font-family: -apple-system, Segoe UI, Roboto, sans-serif; color: #222; line-height: 1.5;">
-<p>Hi <strong>{escape(mentee_first)}</strong> and <strong>{escape(mentor_first)}</strong>! 👋</p>
-
-<p>Great news — you've been paired up through the
-<strong>HOLA/SOMOS Mentoring Program</strong> at Microsoft.</p>
-
-<p><strong>Why this match:</strong></p>
-<p style="background:#f4f6fa; padding:12px 16px; border-radius:8px;">
-{explanation_html}
-</p>
-
-<p><strong>Suggested next step:</strong> schedule a 30-minute intro call
-to get to know each other. {escape(mentor_first)}, if you can take the
-first step and send {escape(mentee_first)} a calendar invite, that's a
-great way to start.</p>
-
-<p>If you have any questions or run into trouble, reach out to the program
-coordinators at
-<a href="mailto:somosleads@microsoft.com">somosleads@microsoft.com</a>.</p>
-
-<p>Cheers,<br>The HOLA/SOMOS Mentoring Program</p>
-</body></html>
-"""
+        return (
+            f"Hi {escape(mentee_first)} and {escape(mentor_first)}!<br><br>"
+            f"Great news — you've been paired up through the HOLA/SOMOS "
+            f"Mentoring Program at Microsoft.<br><br>"
+            f"Why this match:<br>"
+            f"{explanation_html}<br><br>"
+            f"Suggested next step: schedule a 30-minute intro call to get "
+            f"to know each other. {escape(mentor_first)}, if you can take "
+            f"the first step and send {escape(mentee_first)} a calendar "
+            f"invite, that's a great way to start.<br><br>"
+            f"If you have any questions or run into trouble, reach out to "
+            f"the program coordinators at somosleads@microsoft.com.<br><br>"
+            f"Cheers,<br>"
+            f"The HOLA/SOMOS Mentoring Program"
+        )
 
     # ------------------------------------------------------------------
     # Thread target — HTTP POST + status write-back
@@ -319,6 +318,18 @@ coordinators at
                 return
 
         try:
+            logger.info(
+                "Match email POST payload for match %s: keys=%s, "
+                "menteeEmail=%s, mentorEmail=%s, emailSubject=%r, "
+                "emailBody_len=%d, emailBody_preview=%r",
+                match_id,
+                sorted(payload.keys()),
+                _mask_email(payload.get("menteeEmail", "")),
+                _mask_email(payload.get("mentorEmail", "")),
+                payload.get("emailSubject", ""),
+                len(payload.get("emailBody", "") or ""),
+                (payload.get("emailBody", "") or "")[:120],
+            )
             self._post(payload, token)
         except Exception as exc:
             err = self._safe_error_message(exc)
