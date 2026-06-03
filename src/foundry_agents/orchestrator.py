@@ -531,24 +531,64 @@ class MentoringOrchestrator:
         if not response:
             response = ""
 
-        # Profile→matching transition: don't auto-run the matching agent.
-        # Give the user a chance to confirm before we look for a mentor.
+        # Profile→matching transition: auto-run the matching agent so the
+        # user gets the match in the same turn (no manual "yes" needed).
         if (
             transition_triggered
             and stage == STAGE_PROFILE
             and self._get_stage(user_id) == STAGE_MATCHING
         ):
-            response = (
-                response.rstrip()
-                + "\n\n---\n\n"
-                "✅ Your profile is saved. Ready to find your mentor match? "
-                "Reply **yes** when you'd like me to look."
-            ).strip()
+            matching_text = self._run_matching_after_profile(
+                user_id=user_id,
+                user_name=user_name,
+                user_email=user_email,
+            )
+            response = (response.rstrip() + "\n\n---\n\n" + matching_text).strip()
 
         if not response:
             return "I'm sorry, I didn't get a response. Please try again."
 
         return response
+
+    def _run_matching_after_profile(
+        self,
+        user_id: str,
+        user_name: str,
+        user_email: str,
+    ) -> str:
+        """Invoke the matching agent right after profile save.
+
+        Returns the matching agent's response, or a clear retry hint if
+        the run fails (whether by exception or by a generic error
+        string surfaced through ``process_message``).
+        """
+        retry_hint = (
+            "✅ Your profile is saved. I had trouble looking up your match "
+            "just now — please reply **yes** to try again."
+        )
+        try:
+            matching_text = self.process_message(
+                user_id=user_id,
+                user_name=user_name,
+                user_email=user_email,
+                message="",
+            )
+        except Exception as exc:
+            logger.warning(
+                "Auto-matching after profile save failed for user %s: %s",
+                user_id, exc, exc_info=True,
+            )
+            return retry_hint
+
+        if not matching_text or matching_text.startswith(
+            (
+                "I'm sorry, something went wrong",
+                "I'm sorry, I didn't get a response",
+                "I'm sorry, the request took too long",
+            )
+        ):
+            return retry_hint
+        return matching_text
 
     # ------------------------------------------------------------------
     # Tool-call handling
