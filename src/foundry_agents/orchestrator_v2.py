@@ -226,14 +226,34 @@ class MentoringOrchestratorV2:
     # ------------------------------------------------------------------
     # Per-user state helpers
     # ------------------------------------------------------------------
+    #
+    # State for an in-progress onboarding session (stage, mentee_id,
+    # conversation IDs) is mirrored to Cosmos so it survives SWA Function
+    # worker recycles. The in-memory dicts are a per-process cache;
+    # ``_hydrate_state`` populates them on first access for a user_id by
+    # reading from Cosmos. ``_persist_state`` writes the merged state
+    # back.
+    #
+    # On STAGE_COMPLETE / reset / matched-mentee short-circuit we wipe
+    # both the cache and the Cosmos row — the user explicitly does not
+    # want any session info to linger past matching.
 
     def _get_stage(self, user_id: str) -> str:
+        self._hydrate_state(user_id)
         with self._lock:
             return self._user_stages.get(user_id, STAGE_INTAKE)
 
     def _set_stage(self, user_id: str, stage: str):
+        self._hydrate_state(user_id)
         with self._lock:
             self._user_stages[user_id] = stage
+        self._persist_state(user_id)
+
+    def _set_mentee_id(self, user_id: str, mentee_id: str):
+        self._hydrate_state(user_id)
+        with self._lock:
+            self._mentee_ids[user_id] = mentee_id
+        self._persist_state(user_id)
 
     def _agent_name_for_stage(self, stage: str) -> str:
         return {
@@ -244,20 +264,100 @@ class MentoringOrchestratorV2:
 
     def _get_or_create_conversation(self, user_id: str, stage: str) -> str:
         """Get or create a conversation ID for a (user, stage) pair."""
+        self._hydrate_state(user_id)
+        created = False
         with self._lock:
             convs = self._user_conversations.setdefault(user_id, {})
             if stage not in convs:
                 conv = self.openai.conversations.create()
                 convs[stage] = conv.id
-            return convs[stage]
+                created = True
+            conv_id = convs[stage]
+        if created:
+            self._persist_state(user_id)
+        return conv_id
 
     def reset_thread(self, user_id: str):
         """Reset all state for a user. Conversations on the server are left
-        to expire — the IDs are simply forgotten locally."""
+        to expire — the IDs are simply forgotten locally and the
+        durable state row is removed."""
+        self._clear_user_state(user_id)
+
+    def _hydrate_state(self, user_id: str) -> None:
+        """Load state from Cosmos into the in-memory cache on first
+        access for ``user_id``. No-op on cache hit.
+
+        Distinguishes 'no row' (default to INTAKE) from 'Cosmos error'
+        (preserve any cache we have; never reset to INTAKE on a transient
+        backend failure — that would re-create the very bug this whole
+        mechanism is here to fix)."""
+        with self._lock:
+            if user_id in self._user_stages or user_id in self._mentee_ids \
+                    or user_id in self._user_conversations:
+                return  # already hydrated this process-lifetime
+            # Mark hydrated even if Cosmos returns None so we don't
+            # re-fetch on every read.
+            self._user_stages.setdefault(user_id, STAGE_INTAKE)
+
+        try:
+            state = _run_async(self.tools.repository.get_user_state(user_id))
+        except Exception:
+            logger.warning(
+                "v2 get_user_state failed for user %s; serving in-memory state",
+                user_id, exc_info=True,
+            )
+            return
+
+        if not state:
+            return
+
+        with self._lock:
+            self._user_stages[user_id] = state.get("stage", STAGE_INTAKE)
+            mentee_id = state.get("mentee_id")
+            if mentee_id:
+                self._mentee_ids[user_id] = mentee_id
+            convs = state.get("conversations") or {}
+            if convs:
+                self._user_conversations[user_id] = dict(convs)
+
+    def _persist_state(self, user_id: str) -> None:
+        """Write the current cached state for ``user_id`` to Cosmos."""
+        with self._lock:
+            doc = {
+                "stage": self._user_stages.get(user_id, STAGE_INTAKE),
+                "mentee_id": self._mentee_ids.get(user_id),
+                "conversations": dict(self._user_conversations.get(user_id, {})),
+            }
+        try:
+            _run_async(
+                self.tools.repository.upsert_user_state(user_id, doc)
+            )
+        except Exception:
+            logger.warning(
+                "v2 upsert_user_state failed for user %s (cache still warm)",
+                user_id, exc_info=True,
+            )
+
+    def _clear_user_state(self, user_id: str) -> None:
+        """Wipe state for a user: in-memory cache + Cosmos row.
+
+        Called on Restart and immediately after a successful
+        ``create_match``. Best-effort on Cosmos — TTL purges any
+        leftover row after the container default (30 days) as a safety
+        net."""
         with self._lock:
             self._user_conversations.pop(user_id, None)
             self._user_stages.pop(user_id, None)
             self._mentee_ids.pop(user_id, None)
+        try:
+            _run_async(
+                self.tools.repository.delete_user_state(user_id)
+            )
+        except Exception:
+            logger.warning(
+                "v2 delete_user_state failed for user %s (will TTL-purge)",
+                user_id, exc_info=True,
+            )
 
     # ------------------------------------------------------------------
     # Consent classification — identical logic to v1
@@ -469,8 +569,7 @@ class MentoringOrchestratorV2:
                 try:
                     result_data = json.loads(result)
                     if result_data.get("success") and result_data.get("mentee_id"):
-                        with self._lock:
-                            self._mentee_ids[user_id] = result_data["mentee_id"]
+                        self._set_mentee_id(user_id, result_data["mentee_id"])
                         self._set_stage(user_id, STAGE_MATCHING)
                         did_transition = True
                 except (json.JSONDecodeError, KeyError):
@@ -481,7 +580,10 @@ class MentoringOrchestratorV2:
                 try:
                     result_data = json.loads(result)
                     if result_data.get("success"):
-                        self._set_stage(user_id, STAGE_COMPLETE)
+                        # Match created — wipe all session state. The
+                        # DB short-circuit at the top of process_message
+                        # handles future requests for this user.
+                        self._clear_user_state(user_id)
                         did_transition = True
                 except (json.JSONDecodeError, KeyError):
                     pass
@@ -538,7 +640,9 @@ class MentoringOrchestratorV2:
                 )
                 if existing_mentee:
                     if existing_mentee.matched_mentor_id:
-                        self._set_stage(user_id, STAGE_COMPLETE)
+                        # Already matched — make sure no stale session
+                        # state lingers in Cosmos either.
+                        self._clear_user_state(user_id)
                         try:
                             mentor = _run_async(
                                 self.tools.repository.get_mentor(
@@ -557,8 +661,7 @@ class MentoringOrchestratorV2:
                             "If you have questions, reach out to the program coordinators."
                         )
                     else:
-                        with self._lock:
-                            self._mentee_ids[user_id] = existing_mentee.id
+                        self._set_mentee_id(user_id, existing_mentee.id)
                         self._set_stage(user_id, STAGE_MATCHING)
             except Exception:
                 logger.debug(
