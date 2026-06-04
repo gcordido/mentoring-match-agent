@@ -25,7 +25,6 @@ logger = logging.getLogger(__name__)
 from azure.identity import ClientSecretCredential, DefaultAzureCredential
 from azure.ai.agents import AgentsClient
 from azure.ai.agents.models import (
-    AgentThread,
     ToolOutput,
 )
 
@@ -150,10 +149,13 @@ class MentoringOrchestrator:
         self.profile_builder_agent = None
         self.matching_agent = None
 
-        # Per-user state (protected by _lock)
+        # Per-user state (protected by _lock).
+        # ``_user_threads`` stores Foundry thread *IDs* (strings) rather
+        # than ``AgentThread`` objects so the dict can be serialised to
+        # Cosmos for resumption after SWA worker recycles.
         self._lock = threading.Lock()
         self._user_stages: dict[str, str] = {}
-        self._user_threads: dict[str, dict[str, AgentThread]] = {}
+        self._user_threads: dict[str, dict[str, str]] = {}
         self._mentee_ids: dict[str, str] = {}
 
         self._client: Optional[AgentsClient] = None
@@ -231,12 +233,15 @@ class MentoringOrchestrator:
     # ------------------------------------------------------------------
 
     def _get_stage(self, user_id: str) -> str:
+        self._hydrate_state(user_id)
         with self._lock:
             return self._user_stages.get(user_id, STAGE_INTAKE)
 
     def _set_stage(self, user_id: str, stage: str):
+        self._hydrate_state(user_id)
         with self._lock:
             self._user_stages[user_id] = stage
+        self._persist_state(user_id)
 
     def _get_agent_for_stage(self, stage: str):
         """Return the agent object for a given stage."""
@@ -246,20 +251,90 @@ class MentoringOrchestrator:
             STAGE_MATCHING: self.matching_agent,
         }.get(stage)
 
-    def _get_or_create_thread(self, user_id: str, stage: str) -> AgentThread:
-        """Get or create a thread for a specific user + stage."""
+    def _get_or_create_thread_id(self, user_id: str, stage: str) -> str:
+        """Get or create a Foundry thread *ID* for a (user, stage) pair."""
+        self._hydrate_state(user_id)
+        created = False
         with self._lock:
             user_threads = self._user_threads.setdefault(user_id, {})
             if stage not in user_threads:
-                user_threads[stage] = self.client.threads.create()
-            return user_threads[stage]
+                thread = self.client.threads.create()
+                user_threads[stage] = thread.id
+                created = True
+            thread_id = user_threads[stage]
+        if created:
+            self._persist_state(user_id)
+        return thread_id
 
     def reset_thread(self, user_id: str):
-        """Reset all state for a user."""
+        """Reset all state for a user (in-memory cache + Cosmos row)."""
+        self._clear_user_state(user_id)
+
+    def _set_mentee_id(self, user_id: str, mentee_id: str):
+        self._hydrate_state(user_id)
+        with self._lock:
+            self._mentee_ids[user_id] = mentee_id
+        self._persist_state(user_id)
+
+    def _hydrate_state(self, user_id: str) -> None:
+        """Load state from Cosmos into the in-memory cache on first
+        access for ``user_id``. See orchestrator_v2 for full rationale."""
+        with self._lock:
+            if user_id in self._user_stages or user_id in self._mentee_ids \
+                    or user_id in self._user_threads:
+                return
+            self._user_stages.setdefault(user_id, STAGE_INTAKE)
+
+        try:
+            state = _run_async(self.tools.repository.get_user_state(user_id))
+        except Exception:
+            logger.warning(
+                "v1 get_user_state failed for user %s; serving in-memory state",
+                user_id, exc_info=True,
+            )
+            return
+
+        if not state:
+            return
+
+        with self._lock:
+            self._user_stages[user_id] = state.get("stage", STAGE_INTAKE)
+            mentee_id = state.get("mentee_id")
+            if mentee_id:
+                self._mentee_ids[user_id] = mentee_id
+            threads = state.get("threads") or {}
+            if threads:
+                self._user_threads[user_id] = dict(threads)
+
+    def _persist_state(self, user_id: str) -> None:
+        """Write the current cached state for ``user_id`` to Cosmos."""
+        with self._lock:
+            doc = {
+                "stage": self._user_stages.get(user_id, STAGE_INTAKE),
+                "mentee_id": self._mentee_ids.get(user_id),
+                "threads": dict(self._user_threads.get(user_id, {})),
+            }
+        try:
+            _run_async(self.tools.repository.upsert_user_state(user_id, doc))
+        except Exception:
+            logger.warning(
+                "v1 upsert_user_state failed for user %s (cache still warm)",
+                user_id, exc_info=True,
+            )
+
+    def _clear_user_state(self, user_id: str) -> None:
+        """Wipe state for a user: in-memory cache + Cosmos row."""
         with self._lock:
             self._user_threads.pop(user_id, None)
             self._user_stages.pop(user_id, None)
             self._mentee_ids.pop(user_id, None)
+        try:
+            _run_async(self.tools.repository.delete_user_state(user_id))
+        except Exception:
+            logger.warning(
+                "v1 delete_user_state failed for user %s (will TTL-purge)",
+                user_id, exc_info=True,
+            )
 
     def _classify_consent(self, message: str) -> str:
         """Classify a user reply to the consent question.
@@ -387,13 +462,13 @@ class MentoringOrchestrator:
     ) -> str:
         """Send a message to a stage's agent and return its response."""
         agent = self._get_agent_for_stage(stage)
-        thread = self._get_or_create_thread(user_id, stage)
+        thread_id = self._get_or_create_thread_id(user_id, stage)
 
         self.client.messages.create(
-            thread_id=thread.id, role="user", content=content,
+            thread_id=thread_id, role="user", content=content,
         )
         run = self.client.runs.create(
-            thread_id=thread.id, agent_id=agent.id,
+            thread_id=thread_id, agent_id=agent.id,
         )
 
         timeout_seconds = 90
@@ -401,7 +476,7 @@ class MentoringOrchestrator:
         while run.status in ("queued", "in_progress", "requires_action"):
             if time.monotonic() - start_time > timeout_seconds:
                 try:
-                    self.client.runs.cancel(thread_id=thread.id, run_id=run.id)
+                    self.client.runs.cancel(thread_id=thread_id, run_id=run.id)
                 except Exception:
                     pass
                 return ""
@@ -411,18 +486,18 @@ class MentoringOrchestrator:
                     run, user_id, stage,
                 )
                 run = self.client.runs.submit_tool_outputs(
-                    thread_id=thread.id, run_id=run.id,
+                    thread_id=thread_id, run_id=run.id,
                     tool_outputs=tool_outputs,
                 )
             else:
                 time.sleep(0.5)
-                run = self.client.runs.get(thread_id=thread.id, run_id=run.id)
+                run = self.client.runs.get(thread_id=thread_id, run_id=run.id)
 
         if run.status == "failed":
             return ""
 
         last = self.client.messages.get_last_message_text_by_role(
-            thread_id=thread.id, role="assistant"
+            thread_id=thread_id, role="assistant"
         )
         return last.text.value if last else ""
 
@@ -451,8 +526,8 @@ class MentoringOrchestrator:
                 )
                 if existing_mentee:
                     if existing_mentee.matched_mentor_id:
-                        # Already matched — short-circuit
-                        self._set_stage(user_id, STAGE_COMPLETE)
+                        # Already matched — wipe any lingering session state.
+                        self._clear_user_state(user_id)
                         try:
                             mentor = _run_async(
                                 self.tools.repository.get_mentor(
@@ -469,8 +544,7 @@ class MentoringOrchestrator:
                         )
                     else:
                         # Profile exists but not matched — resume at matching stage
-                        with self._lock:
-                            self._mentee_ids[user_id] = existing_mentee.id
+                        self._set_mentee_id(user_id, existing_mentee.id)
                         self._set_stage(user_id, STAGE_MATCHING)
             except Exception:
                 logger.debug("DB lookup failed for %s — falling through to normal flow", user_email)
@@ -537,7 +611,7 @@ class MentoringOrchestrator:
                         )
 
         agent = self._get_agent_for_stage(stage)
-        thread = self._get_or_create_thread(user_id, stage)
+        thread_id = self._get_or_create_thread_id(user_id, stage)
 
         # Build context prefix
         context_prefix = ""
@@ -566,14 +640,14 @@ class MentoringOrchestrator:
 
         # Send message to the current agent's thread
         self.client.messages.create(
-            thread_id=thread.id,
+            thread_id=thread_id,
             role="user",
             content=context_prefix + message,
         )
 
         # Run the agent
         run = self.client.runs.create(
-            thread_id=thread.id,
+            thread_id=thread_id,
             agent_id=agent.id,
         )
 
@@ -586,7 +660,7 @@ class MentoringOrchestrator:
         while run.status in ("queued", "in_progress", "requires_action"):
             if time.monotonic() - start_time > timeout_seconds:
                 try:
-                    self.client.runs.cancel(thread_id=thread.id, run_id=run.id)
+                    self.client.runs.cancel(thread_id=thread_id, run_id=run.id)
                 except Exception:
                     pass
                 return (
@@ -601,13 +675,13 @@ class MentoringOrchestrator:
                 if did_transition:
                     transition_triggered = True
                 run = self.client.runs.submit_tool_outputs(
-                    thread_id=thread.id,
+                    thread_id=thread_id,
                     run_id=run.id,
                     tool_outputs=tool_outputs,
                 )
             else:
                 time.sleep(0.5)
-                run = self.client.runs.get(thread_id=thread.id, run_id=run.id)
+                run = self.client.runs.get(thread_id=thread_id, run_id=run.id)
 
         if run.status == "failed":
             logger.error("Agent run failed for user %s: %s", user_id, getattr(run, "last_error", "unknown"))
@@ -618,7 +692,7 @@ class MentoringOrchestrator:
 
         # Get the agent's response
         last = self.client.messages.get_last_message_text_by_role(
-            thread_id=thread.id, role="assistant"
+            thread_id=thread_id, role="assistant"
         )
         response = last.text.value if last else ""
 
@@ -708,8 +782,7 @@ class MentoringOrchestrator:
                     try:
                         result_data = json.loads(result)
                         if result_data.get("success") and result_data.get("mentee_id"):
-                            with self._lock:
-                                self._mentee_ids[user_id] = result_data["mentee_id"]
+                            self._set_mentee_id(user_id, result_data["mentee_id"])
                             self._set_stage(user_id, STAGE_MATCHING)
                             did_transition = True
                     except (json.JSONDecodeError, KeyError):
@@ -722,7 +795,9 @@ class MentoringOrchestrator:
                     try:
                         result_data = json.loads(result)
                         if result_data.get("success"):
-                            self._set_stage(user_id, STAGE_COMPLETE)
+                            # Match created — wipe all session state so no
+                            # PII lingers in the conversations container.
+                            self._clear_user_state(user_id)
                             did_transition = True
                     except (json.JSONDecodeError, KeyError):
                         pass

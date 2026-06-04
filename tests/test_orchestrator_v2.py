@@ -9,7 +9,7 @@ These tests do NOT call the network — the OpenAI Responses client is mocked.
 
 import json
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -46,6 +46,12 @@ def orchestrator():
         orch.project_endpoint = "https://fake.services.ai.azure.com/api/projects/fake"
         orch.model_deployment = "gpt-5-mini"
         orch.tools = MagicMock()
+        # User-state repo methods are awaited via _run_async, so they must
+        # return coroutines. AsyncMock returns the awaitable wrappers we
+        # need; default return values mimic 'no row in cosmos / success'.
+        orch.tools.repository.get_user_state = AsyncMock(return_value=None)
+        orch.tools.repository.upsert_user_state = AsyncMock(return_value=None)
+        orch.tools.repository.delete_user_state = AsyncMock(return_value=True)
         import threading as _t
         orch._lock = _t.Lock()
         orch._user_stages = {}
@@ -223,7 +229,14 @@ class TestResponsesLoop:
         )
         assert text == "Matched!"
         assert did_transition is True
-        assert orchestrator._get_stage("u1") == STAGE_COMPLETE
+        # On successful create_match the orchestrator wipes all session
+        # state (cache + Cosmos row). The DB short-circuit in
+        # process_message handles "already matched" on future turns,
+        # so STAGE_COMPLETE is never persisted. Verify the wipe.
+        assert "u1" not in orchestrator._user_stages
+        assert "u1" not in orchestrator._mentee_ids
+        assert "u1" not in orchestrator._user_conversations
+        orchestrator.tools.repository.delete_user_state.assert_awaited_with("u1")
 
     def test_unknown_tool_returns_error_output(self, orchestrator):
         first = _response([_function_call_item("nonexistent", {}, call_id="c3")])
@@ -290,3 +303,53 @@ class TestFactoryFlag:
         monkeypatch.setenv("USE_FOUNDRY_V2", val)
         from src.api import orchestrator_factory as fac
         assert fac._use_v2() is True
+
+
+class TestPersistedConversationState:
+    """State for in-progress onboarding (stage, mentee_id, conversation
+    IDs) must survive SWA Function worker recycles by round-tripping
+    through Cosmos."""
+
+    def test_hydrate_restores_stage_from_cosmos(self, orchestrator):
+        """A fresh worker (empty in-memory cache) should resume mid-flow
+        when Cosmos has a stored state document for the user."""
+        orchestrator.tools.repository.get_user_state = AsyncMock(return_value={
+            "stage": STAGE_PROFILE,
+            "mentee_id": "mentee-xyz",
+            "conversations": {"profile": "conv_abc"},
+        })
+        assert orchestrator._get_stage("u1") == STAGE_PROFILE
+        assert orchestrator._mentee_ids["u1"] == "mentee-xyz"
+        assert orchestrator._user_conversations["u1"] == {"profile": "conv_abc"}
+        # Subsequent reads hit cache, not Cosmos again.
+        orchestrator._get_stage("u1")
+        assert orchestrator.tools.repository.get_user_state.await_count == 1
+
+    def test_hydrate_transient_error_does_not_reset_to_intake(self, orchestrator):
+        """A Cosmos failure must not silently route the user back into
+        the intake flow — that's the exact bug this whole mechanism is
+        guarding against."""
+        orchestrator.tools.repository.get_user_state = AsyncMock(
+            side_effect=RuntimeError("cosmos down")
+        )
+        # Pre-warm the cache with a PROFILE stage to simulate a
+        # mid-conversation user; a transient error must leave it alone.
+        orchestrator._user_stages["u1"] = STAGE_PROFILE
+        assert orchestrator._get_stage("u1") == STAGE_PROFILE
+
+    def test_set_stage_persists_to_cosmos(self, orchestrator):
+        orchestrator._set_stage("u1", STAGE_MATCHING)
+        orchestrator.tools.repository.upsert_user_state.assert_awaited()
+        args, _ = orchestrator.tools.repository.upsert_user_state.call_args
+        assert args[0] == "u1"
+        assert args[1]["stage"] == STAGE_MATCHING
+
+    def test_reset_thread_clears_cosmos(self, orchestrator):
+        orchestrator._user_stages["u1"] = STAGE_PROFILE
+        orchestrator._mentee_ids["u1"] = "mentee-1"
+        orchestrator._user_conversations["u1"] = {"profile": "conv_1"}
+        orchestrator.reset_thread("u1")
+        assert "u1" not in orchestrator._user_stages
+        assert "u1" not in orchestrator._mentee_ids
+        assert "u1" not in orchestrator._user_conversations
+        orchestrator.tools.repository.delete_user_state.assert_awaited_with("u1")

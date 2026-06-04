@@ -1,5 +1,7 @@
 """Cosmos DB repository for mentor and mentee data."""
 
+import hashlib
+import logging
 import os
 from datetime import datetime
 from typing import Optional
@@ -8,6 +10,8 @@ from azure.cosmos.exceptions import CosmosResourceNotFoundError
 from azure.identity import ClientSecretCredential, DefaultAzureCredential
 
 from .models import MentorProfile, MenteeProfile, Match
+
+logger = logging.getLogger(__name__)
 
 
 class CosmosRepository:
@@ -49,6 +53,9 @@ class CosmosRepository:
         self.mentors_container = self.database.get_container_client("mentors")
         self.mentees_container = self.database.get_container_client("mentees")
         self.matches_container = self.database.get_container_client("matches")
+        self.conversations_container = self.database.get_container_client(
+            "conversations"
+        )
 
     # Mentor operations
     async def create_mentor(self, mentor: MentorProfile) -> MentorProfile:
@@ -274,4 +281,79 @@ class CosmosRepository:
             self.mentors_container.delete_item(item=mentor_id, partition_key="mentor")
             return True
         except CosmosResourceNotFoundError:
+            return False
+
+    # ------------------------------------------------------------------
+    # Per-user conversation state (stage, mentee_id, thread/conv IDs)
+    # ------------------------------------------------------------------
+    #
+    # The orchestrator's in-memory dicts are per-process and don't
+    # survive SWA Managed Function worker recycles. We mirror them here
+    # so a fresh worker can resume an in-progress onboarding session
+    # instead of dropping the user back into the intake consent flow.
+    #
+    # IDs are hashed before being used as the Cosmos document id — Easy
+    # Auth IDs are stable strings today but Cosmos has restrictions on
+    # the id field characters, and we don't want raw auth identifiers
+    # in document IDs anyway. The raw id is kept in ``userId`` (also the
+    # partition key) for debugging.
+
+    @staticmethod
+    def _user_state_id(user_id: str) -> str:
+        return hashlib.sha256(user_id.encode("utf-8")).hexdigest()
+
+    async def get_user_state(self, user_id: str) -> Optional[dict]:
+        """Point-read the user's state document.
+
+        Returns ``None`` if the document does not exist. **Raises** on
+        any other Cosmos error so the caller can distinguish 'no state
+        yet' (default to INTAKE) from 'Cosmos is down' (don't reset the
+        user mid-conversation).
+        """
+        try:
+            return self.conversations_container.read_item(
+                item=self._user_state_id(user_id),
+                partition_key=user_id,
+            )
+        except CosmosResourceNotFoundError:
+            return None
+
+    async def upsert_user_state(self, user_id: str, state: dict) -> None:
+        """Upsert the user's state. Caller passes the fields they care
+        about; this method adds ``id``/``userId``/``updated_at``.
+
+        Best-effort: logs and swallows transient failures so a Cosmos
+        hiccup mid-conversation doesn't surface as a 500 to the user
+        (they'd still see the agent reply; the next turn just won't
+        find a stored state and will fall back gracefully).
+        """
+        doc = dict(state)
+        doc["id"] = self._user_state_id(user_id)
+        doc["userId"] = user_id
+        doc["type"] = "conversation"
+        doc["updated_at"] = datetime.utcnow().isoformat()
+        try:
+            self.conversations_container.upsert_item(body=doc)
+        except Exception:
+            logger.warning(
+                "upsert_user_state failed for user (state will live only "
+                "in-memory until next successful write)",
+                exc_info=True,
+            )
+
+    async def delete_user_state(self, user_id: str) -> bool:
+        """Best-effort delete. Returns True if a row was removed."""
+        try:
+            self.conversations_container.delete_item(
+                item=self._user_state_id(user_id),
+                partition_key=user_id,
+            )
+            return True
+        except CosmosResourceNotFoundError:
+            return False
+        except Exception:
+            logger.warning(
+                "delete_user_state failed for user (will be TTL-purged later)",
+                exc_info=True,
+            )
             return False

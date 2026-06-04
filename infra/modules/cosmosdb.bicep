@@ -94,5 +94,24 @@ resource matchesContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/co
   }
 }
 
+// Per-user conversation state (stage, mentee_id, thread/conversation IDs).
+// Lives only for the duration of an active onboarding session — deleted
+// the moment a match is created, and TTL-purged after 30 days of
+// inactivity as a safety net.
+resource conversationsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-11-15' = {
+  parent: database
+  name: 'conversations'
+  properties: {
+    resource: {
+      id: 'conversations'
+      partitionKey: {
+        paths: ['/userId']
+        kind: 'Hash'
+      }
+      defaultTtl: 2592000
+    }
+  }
+}
+
 output endpoint string = cosmosDbAccount.properties.documentEndpoint
 output name string = cosmosDbAccount.name
