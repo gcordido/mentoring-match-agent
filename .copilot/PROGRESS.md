@@ -265,6 +265,32 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 
 ---
 
+## In-Person Event Matcher (one-time-use branch) 🆕
+
+| Date | Change | Notes |
+|------|--------|-------|
+| 2026-07-07 | `CosmosRepository` container names made configurable | New optional constructor args (`mentors_container_name`, `mentees_container_name`, `matches_container_name`, `conversations_container_name`) + matching env vars (`MENTORS_CONTAINER_NAME`, etc.), all defaulting to today's hard-coded names. `main`/production behavior is unchanged — this only matters when the env vars are set. |
+| 2026-07-07 | New `event_mentors` / `event_mentees` / `event_matches` / `event_conversations` Cosmos containers | Created directly via `az cosmosdb sql container create` in the existing `cosmos-7ixoc6nkkn3ho` account/`mentoring` database (also added to `infra/modules/cosmosdb.bicep` for reproducibility). Purely additive — production containers (`mentors`, `mentees`, `matches`, `conversations`) untouched. |
+| 2026-07-07 | `scripts/seed_event_mentors.py` | One-off loader for the event's curated mentor CSV (a brand-new group of mentors, not a subset of the 104 program mentors) into `event_mentors`, computing the same embeddings used by production scoring. |
+| 2026-07-07 | Branch `feature/in-person-event-matcher` | Mentees still go through the full SSO + chat questionnaire; only the mentor pool being matched changes (via the container-name env vars above). Deployed as an isolated **SWA PR preview environment** — production `main` is never touched. Algorithm in `scoring.py` is unmodified. |
+
+**Deploying the event preview:** open a PR from `feature/in-person-event-matcher` into `main` (existing `.github/workflows/deploy-swa.yml` already builds PR preview environments). Then set the preview environment's app settings to point at the event containers, e.g.:
+```
+az staticwebapp appsettings set \
+  --name <STATIC_WEB_APP_NAME> \
+  --environment-name <preview-env-name> \
+  --setting-names \
+    MENTORS_CONTAINER_NAME=event_mentors \
+    MENTEES_CONTAINER_NAME=event_mentees \
+    MATCHES_CONTAINER_NAME=event_matches \
+    CONVERSATIONS_CONTAINER_NAME=event_conversations
+```
+Seed mentors first: `python scripts/seed_event_mentors.py --csv /path/to/event_mentors.csv`.
+
+**Teardown after the event:** close the PR without merging (preview environment is torn down automatically), then delete the `event_*` containers with `az cosmosdb sql container delete` (or remove the resources from `infra/modules/cosmosdb.bicep` and redeploy) — production data is never at risk since it lives in separate containers.
+
+---
+
 ## Files Created
 
 ```

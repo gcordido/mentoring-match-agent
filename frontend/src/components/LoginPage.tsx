@@ -21,12 +21,12 @@ export default function LoginPage() {
       <div className="login-brand">
         <img src={maracasImg} alt="Maracas" className="login-logo" />
         <h1>
-          Mentoring <span className="accent">Match</span>
+          Find Your <span className="accent">People</span>
         </h1>
         <p className="subtitle">HOLA &amp; SOMOS at Microsoft</p>
       </div>
       <p className="description">
-        Get matched with a mentor who shares your interests, background, and
+        Get matched with a full-timer who shares your interests, background, and
         goals. Sign in with your Microsoft account to get started.
       </p>
       <button className="btn-login" onClick={handleLogin} disabled={loggingIn}>
