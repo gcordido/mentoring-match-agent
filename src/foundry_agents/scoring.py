@@ -36,13 +36,19 @@ from .embeddings import cosine_similarity
 METHOD_NAME = "deterministic-v2"
 
 # Weights must sum to 1.0.
+#
+# NOTE: this branch (one-time in-person event matcher) removes the
+# `location` factor entirely — every attendee is physically co-located
+# at the event, so location/in-person fit carries no signal. Its 0.15
+# weight has been redistributed proportionally across the remaining
+# factors (still summing to 1.0). Production `main` keeps the original
+# 7-factor rubric with `location` included.
 WEIGHTS = {
-    "business_function": 0.25,
-    "hobbies": 0.20,
-    "location": 0.15,
-    "mentoring_areas": 0.10,
-    "personal_connection": 0.10,
-    "interesting_fact": 0.15,
+    "business_function": 0.29,
+    "hobbies": 0.24,
+    "mentoring_areas": 0.12,
+    "personal_connection": 0.12,
+    "interesting_fact": 0.18,
     "education": 0.05,
 }
 
@@ -114,31 +120,6 @@ def _score_hobbies(mentor: MentorProfile, mentee: MenteeProfile) -> tuple[float,
     return sub, f"Hobby token overlap (no embeddings available): {shared}."
 
 
-def _score_location(mentor: MentorProfile, mentee: MenteeProfile) -> tuple[float, str]:
-    m, n = _normalize(mentor.location), _normalize(mentee.location)
-    if not m or not n:
-        base = 0.0
-        detail = "Location missing on at least one side."
-    elif m == n:
-        base = 1.0
-        detail = f"Same city ({mentor.location})."
-    else:
-        m_state = m.split(",")[-1].strip()
-        n_state = n.split(",")[-1].strip()
-        if m_state and m_state == n_state:
-            base = 0.6
-            detail = f"Same state ({m_state.upper()}) but different city."
-        else:
-            base = 0.2
-            detail = "Different state."
-    # In-person multiplier: both must opt in for a full-weight signal.
-    if mentor.open_to_in_person and mentee.open_to_in_person:
-        mult, mult_detail = 1.0, " Both open to in-person."
-    else:
-        mult, mult_detail = 0.85, " At least one not open to in-person."
-    return base * mult, detail + mult_detail
-
-
 def _score_mentoring_areas(mentor: MentorProfile, mentee: MenteeProfile) -> tuple[float, str]:
     # Prefer semantic if both sides have precomputed embeddings.
     m_emb = getattr(mentor, "mentoring_areas_embedding", None)
@@ -204,7 +185,6 @@ def _score_education(mentor: MentorProfile, mentee: MenteeProfile) -> tuple[floa
 _FACTORS = {
     "business_function": _score_business_function,
     "hobbies": _score_hobbies,
-    "location": _score_location,
     "mentoring_areas": _score_mentoring_areas,
     "personal_connection": _score_personal_connection,
     "interesting_fact": _score_interesting_fact,

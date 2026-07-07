@@ -26,7 +26,7 @@ export default function LoginPage() {
         <p className="subtitle">HOLA &amp; SOMOS at Microsoft</p>
       </div>
       <p className="description">
-        Get matched with a mentor who shares your interests, background, and
+        Get matched with a full-timer who shares your interests, background, and
         goals. Sign in with your Microsoft account to get started.
       </p>
       <button className="btn-login" onClick={handleLogin} disabled={loggingIn}>

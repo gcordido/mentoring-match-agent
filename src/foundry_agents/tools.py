@@ -159,8 +159,6 @@ class MentorTools:
         self,
         name: str,
         email: str,
-        location: str,
-        open_to_in_person: bool,
         business_function: str,
         education_level: str,
         team: str,
@@ -168,15 +166,15 @@ class MentorTools:
         mentoring_areas: list[str],
         erg_affiliation: list[str],
         interesting_fact: str,
+        location: str = "",
+        open_to_in_person: bool = True,
     ) -> str:
         """
         Save an intern's profile to the database.
-        
+
         Args:
             name: Intern's full name
             email: Intern's email address
-            location: City, State (e.g., Redmond, WA)
-            open_to_in_person: Whether the intern is open to meeting in person
             business_function: Business function alignment
             education_level: Education level being pursued
             team: Team the intern is on or joining
@@ -184,7 +182,12 @@ class MentorTools:
             mentoring_areas: Areas the intern wants mentorship in
             erg_affiliation: ERG affiliations (SOMOS, HOLA, or both)
             interesting_fact: An interesting or fun fact about the intern
-            
+            location: City, State (e.g., Redmond, WA). Not collected for the
+                in-person event — everyone is already co-located — so this
+                defaults to empty and the scoring rubric ignores it.
+            open_to_in_person: Whether the intern is open to meeting in
+                person. Defaults to True for the in-person event.
+
         Returns:
             JSON string with the created profile ID and confirmation.
         """
@@ -508,8 +511,6 @@ TOOL_DEFINITIONS = [
                 "properties": {
                     "name": {"type": "string", "description": "Intern's full name"},
                     "email": {"type": "string", "description": "Intern's email address"},
-                    "location": {"type": "string", "description": "City, State (e.g., Redmond, WA)"},
-                    "open_to_in_person": {"type": "boolean", "description": "Whether the intern is open to meeting their mentor in person"},
                     "business_function": {"type": "string", "description": "Business function alignment (e.g., Software Engineering, Product Management)"},
                     "education_level": {"type": "string", "enum": ["Bachelor's", "Master's", "PhD"], "description": "Education level being pursued"},
                     "team": {"type": "string", "description": "Team the intern is on or joining"},
@@ -518,7 +519,7 @@ TOOL_DEFINITIONS = [
                     "erg_affiliation": {"type": "array", "items": {"type": "string"}, "description": "ERG affiliations (SOMOS, HOLA, or both)"},
                     "interesting_fact": {"type": "string", "description": "An interesting or fun fact about the intern"},
                 },
-                "required": ["name", "email", "location", "open_to_in_person", "business_function", "education_level", "team", "hobbies", "mentoring_areas", "erg_affiliation", "interesting_fact"],
+                "required": ["name", "email", "business_function", "education_level", "team", "hobbies", "mentoring_areas", "erg_affiliation", "interesting_fact"],
             },
         },
     },
