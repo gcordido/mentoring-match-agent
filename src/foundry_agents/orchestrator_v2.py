@@ -161,6 +161,13 @@ class MentoringOrchestratorV2:
         # (user_id) -> (stage) -> conversation_id
         self._user_conversations: dict[str, dict[str, str]] = {}
         self._mentee_ids: dict[str, str] = {}
+        # Tracks which users have had their Cosmos state loaded into the
+        # in-memory cache. We use a dedicated sentinel set (rather than
+        # presence in _user_stages) so we never mark a user "hydrated"
+        # until the Cosmos read has actually completed successfully —
+        # otherwise a transient backend failure on a cold cache would
+        # silently drop the user back to STAGE_INTAKE mid-conversation.
+        self._hydrated_users: set[str] = set()
 
         self._project: Optional[AIProjectClient] = None
         self._openai = None  # OpenAI Responses client (lazy)
@@ -288,37 +295,42 @@ class MentoringOrchestratorV2:
         access for ``user_id``. No-op on cache hit.
 
         Distinguishes 'no row' (default to INTAKE) from 'Cosmos error'
-        (preserve any cache we have; never reset to INTAKE on a transient
-        backend failure — that would re-create the very bug this whole
-        mechanism is here to fix)."""
+        (raise so the caller can surface a retryable error instead of
+        silently dropping the user back into the intake flow — which
+        was a real bug that caused mid-conversation users to be asked
+        for consent again after a worker recycle)."""
         with self._lock:
-            if user_id in self._user_stages or user_id in self._mentee_ids \
-                    or user_id in self._user_conversations:
-                return  # already hydrated this process-lifetime
-            # Mark hydrated even if Cosmos returns None so we don't
-            # re-fetch on every read.
-            self._user_stages.setdefault(user_id, STAGE_INTAKE)
+            if user_id in self._hydrated_users:
+                return
 
         try:
             state = _run_async(self.tools.repository.get_user_state(user_id))
         except Exception:
             logger.warning(
-                "v2 get_user_state failed for user %s; serving in-memory state",
+                "v2 get_user_state failed for user %s; refusing to fall "
+                "back to STAGE_INTAKE — caller must surface retry hint",
                 user_id, exc_info=True,
             )
-            return
-
-        if not state:
-            return
+            # Do NOT mark hydrated; do NOT touch the cache. Re-raise so
+            # the caller can return a "please try again" message rather
+            # than silently restarting the user's session at intake.
+            raise
 
         with self._lock:
-            self._user_stages[user_id] = state.get("stage", STAGE_INTAKE)
-            mentee_id = state.get("mentee_id")
-            if mentee_id:
-                self._mentee_ids[user_id] = mentee_id
-            convs = state.get("conversations") or {}
-            if convs:
-                self._user_conversations[user_id] = dict(convs)
+            if user_id in self._hydrated_users:
+                return  # another thread won the hydration race
+            if state:
+                self._user_stages[user_id] = state.get("stage", STAGE_INTAKE)
+                mentee_id = state.get("mentee_id")
+                if mentee_id:
+                    self._mentee_ids[user_id] = mentee_id
+                convs = state.get("conversations") or {}
+                if convs:
+                    self._user_conversations[user_id] = dict(convs)
+            else:
+                # No stored state — genuine new user. Default to intake.
+                self._user_stages.setdefault(user_id, STAGE_INTAKE)
+            self._hydrated_users.add(user_id)
 
     def _persist_state(self, user_id: str) -> None:
         """Write the current cached state for ``user_id`` to Cosmos."""
@@ -349,6 +361,7 @@ class MentoringOrchestratorV2:
             self._user_conversations.pop(user_id, None)
             self._user_stages.pop(user_id, None)
             self._mentee_ids.pop(user_id, None)
+            self._hydrated_users.discard(user_id)
         try:
             _run_async(
                 self.tools.repository.delete_user_state(user_id)
@@ -669,7 +682,18 @@ class MentoringOrchestratorV2:
                     user_email,
                 )
 
-        stage = self._get_stage(user_id)
+        try:
+            stage = self._get_stage(user_id)
+        except Exception:
+            logger.warning(
+                "v2 hydrate failed for user %s; asking user to retry "
+                "rather than silently dropping them back to intake",
+                user_id, exc_info=True,
+            )
+            return (
+                "I'm having trouble accessing your session right now. "
+                "Please try again in a moment — your progress is saved."
+            )
 
         if stage == STAGE_COMPLETE:
             return (

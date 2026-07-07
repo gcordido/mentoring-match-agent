@@ -57,6 +57,7 @@ def orchestrator():
         orch._user_stages = {}
         orch._user_conversations = {}
         orch._mentee_ids = {}
+        orch._hydrated_users = set()
         orch._project = None
         orch._openai = None
         return orch
@@ -335,7 +336,54 @@ class TestPersistedConversationState:
         # Pre-warm the cache with a PROFILE stage to simulate a
         # mid-conversation user; a transient error must leave it alone.
         orchestrator._user_stages["u1"] = STAGE_PROFILE
+        orchestrator._hydrated_users.add("u1")
         assert orchestrator._get_stage("u1") == STAGE_PROFILE
+
+    def test_hydrate_cold_cache_failure_raises_instead_of_silent_intake(
+        self, orchestrator,
+    ):
+        """Regression: when the in-memory cache is cold (e.g. SWA worker
+        recycle) AND Cosmos read fails transiently, _hydrate_state used
+        to swallow the error and default to STAGE_INTAKE — dropping a
+        mid-conversation user back into the consent prompt. The fix
+        re-raises so process_message can show a retry hint."""
+        orchestrator.tools.repository.get_user_state = AsyncMock(
+            side_effect=RuntimeError("cosmos down")
+        )
+        # Cold cache: user is not in _hydrated_users and has no entry.
+        assert "u1" not in orchestrator._hydrated_users
+        with pytest.raises(RuntimeError):
+            orchestrator._get_stage("u1")
+        # And the cache must not have been poisoned with STAGE_INTAKE.
+        assert "u1" not in orchestrator._hydrated_users
+        assert "u1" not in orchestrator._user_stages
+
+    def test_process_message_returns_retry_hint_on_hydrate_failure(
+        self, orchestrator,
+    ):
+        """End-to-end: a hydration failure must produce a friendly
+        retry message instead of silently restarting the user at
+        intake (which would re-ask for consent and re-run the profile
+        builder from question 1)."""
+        orchestrator.tools.repository.get_user_state = AsyncMock(
+            side_effect=RuntimeError("cosmos down")
+        )
+        # No mentee row either, so the existing_mentee short-circuit is
+        # skipped and we fall through to _get_stage.
+        orchestrator.tools.repository.get_mentee_by_email = AsyncMock(
+            return_value=None,
+        )
+        result = orchestrator.process_message(
+            user_id="u1",
+            user_name="Test User",
+            user_email="test@example.com",
+            message="yes",
+        )
+        assert "trouble" in result.lower() or "try again" in result.lower()
+        # Crucially, it must NOT have routed through the intake consent
+        # branch (which would emit "Thanks for agreeing").
+        assert "Thanks for agreeing" not in result
+        assert "Where are you located" not in result
 
     def test_set_stage_persists_to_cosmos(self, orchestrator):
         orchestrator._set_stage("u1", STAGE_MATCHING)

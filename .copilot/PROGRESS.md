@@ -1,6 +1,6 @@
 # Mentoring Match Agent - Progress Document
 
-> **Last Updated:** 2026-06-02T19:58:00-07:00
+> **Last Updated:** 2026-06-04T00:04:00-07:00
 > **Project Location:** `/Users/gcordido/Local Documents/Projects/2026/mentoring-match-agent`
 > **GitHub Repo:** https://github.com/gcordido/mentoring-match-agent (private)
 > **Live URL:** https://agreeable-sky-04ee0710f.7.azurestaticapps.net
@@ -43,6 +43,10 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 | 2026-06-02 | Weight rebalance: `interesting_fact` ↑ 0.10→0.15, `mentoring_areas` ↓ 0.15→0.10 | `interesting_fact` is the only fully-semantic factor and proved to be a high-signal differentiator in observed matches (often identical concepts across mentor/mentee). Sum still 1.0. No code changes elsewhere — `WEIGHTS` is the single source of truth. |
 | 2026-06-02 | **EmbeddingClient: SP auth + log hardening** (bugfix) | Root cause of depressed prod match scores (~60-70% on near-perfect pairs): `EmbeddingClient.is_configured` required `AZURE_OPENAI_API_KEY`, but SWA has no key set — service auth is `AZURE_AI_SP_*` per the 2026-05-19 split. Failure was silent (`info` log + `except: pass` in `_populate_embeddings`). Fix: (a) honor `AZURE_AI_SP_*` via `ClientSecretCredential` + `get_bearer_token_provider`, with `DefaultAzureCredential` fallback (matches orchestrator / repository pattern). (b) Upgrade not-configured log from `info` → `warning`; (c) log warning on `_populate_embeddings` failure with `exc_info=True`; (d) one info line per successful save listing which embeddings were populated. Verified end-to-end in prod: same mentor/mentee pair jumped 59.7% → 89.4% after SP auth path was exercised. |
 | 2026-06-02 | Removed temporary diagnostic endpoints | Deleted `/api/whoami`, `/api/diag`, `/api/diag_email` from `function_app.py` (all marked "TEMPORARY — remove before going public"). `whoami` had no auth gate at all and leaked the full admin email list; `diag` exposed env-var presence, stack traces, and full mentor record dumps; `diag_email` exposed AAD token claims (aud/iss/tid/appid). Also dropped unused `sys` / `Path` imports they were the only consumers of. Route count: 10 → 7 (chat, reset, health, dash_{mentors,mentees,matches,stats}). |
+| 2026-06-03 | **Email flow payload redesign** (PR #48) | `src/flow/call.json` originally contained a meta-schema (schema-of-a-schema) — Power Automate's `triggerBody()?['emailBody']` always resolved to null, so users received empty match emails. Rewrote `_build_payload` to flat `{menteeEmail, mentorEmail, emailSubject, emailBody}` and rewrote `_build_body` as a `<br>`-based HTML fragment. Removed dead `DEFAULT_FROM` / `from_address` / `MATCH_EMAIL_FROM` config. Added redacted POST payload logging for future debugging. |
+| 2026-06-03 | **Auto-run matching after profile save** (PR #49) | Profile agent used to save the profile then ask for a second confirmation before invoking the matching agent — unnecessary extra step that lengthened the questionnaire window. New `_run_matching_after_profile` helper in both orchestrators recursively calls `process_message("")` immediately after `save_mentee_profile` returns success. Detects swallowed agent errors (generic apology prefixes) and substitutes a clear retry hint. |
+| 2026-06-03 | **Intent-based consent classifier** (PR #50) | Real example: user replied "Yup" and stayed stuck in intake because "Yup" wasn't in the keyword set. Replaced strict keyword matching with 4-layer permissive logic: (1) explicit decline → NO, (2) ambiguous/question → UNCLEAR, (3) permissive regex `_AFFIRM_PATTERN` + negation veto, (4) permissive LLM prompt biased to YES. Unclear-fallback message rewritten to explicitly request yes/no. Now accepts "yup", "yass", "mhm", "let's roll", "💯", etc. |
+| 2026-06-04 | **Persist conversation state to Cosmos** (PR #51) | SWA Python workers recycle aggressively, wiping the orchestrators' in-memory per-user state (stage, mentee_id, thread/conv IDs). Mid-questionnaire users were silently bounced back to consent. Added new `conversations` container (partition `/userId`, 30-day TTL); mirrors state via `_hydrate_state` / `_persist_state` with read-through/write-through caching. Distinguishes Cosmos 404 (default to INTAKE) from transient errors (preserve cache — never silently reset). Centralised wipe in `_clear_user_state` (cache + Cosmos row) wired into `reset_thread`, successful `create_match`, and matched-mentee short-circuit so no PII lingers post-match. `STAGE_COMPLETE` is never persisted — the DB short-circuit re-derives 'already matched' from the mentee document. v1 `_user_threads` refactored from `AgentThread` objects to thread *ID* strings (JSON-serialisable). 165 tests passing. |
 
 ---
 
@@ -248,14 +252,14 @@ A multi-agent solution that automates mentor-mentee matching for an internship p
 
 ## Next Immediate Action
 
-**Status:** all major shipped work is live in production (Foundry v2, match emails, semantic scoring, 104 mentors with embeddings).
+**Status:** all major shipped work is live in production (Foundry v2, match emails actually delivering content, semantic scoring, 104 mentors with embeddings, permissive consent, auto-matching after profile save, durable conversation state).
 
 **Remaining hygiene before going wider:**
-1. Remove `/api/diag` + `/api/diag_email` debug endpoints from `src/api/function_app.py` (both leak env-var presence, stack traces, token claims). Useful during this rollout, dangerous in production.
-2. Decide on stance for the orphaned `MATCH_EMAIL_SP_*` SWA app settings (they were set during the cross-tenant SP attempt, are now unused with `MATCH_EMAIL_FLOW_AUTH_MODE=none`). Currently deleted via `az staticwebapp appsettings delete` 2026-06-02 — verify they stay deleted.
-3. Rotate the SP secret for `mentoring-match-swa-sp` (`e3798706-...`) and update `AZURE_AI_SP_CLIENT_SECRET` on the SWA.
-4. Bake `AZURE_AI_SP_*` and EasyAuth credentials into Bicep / azd post-provision hook so `azd up` from scratch produces a working deployment without manual `az staticwebapp appsettings set`.
-5. Delete v1 orchestrator (`src/foundry_agents/orchestrator.py`) + drop `azure-ai-agents` dep + delete the 3 classic agents in the old project. v2 has been serving prod since 2026-05-26 with no regressions.
+1. Decide on stance for the orphaned `MATCH_EMAIL_SP_*` SWA app settings (they were set during the cross-tenant SP attempt, are now unused with `MATCH_EMAIL_FLOW_AUTH_MODE=none`). Currently deleted via `az staticwebapp appsettings delete` 2026-06-02 — verify they stay deleted.
+2. Rotate the SP secret for `mentoring-match-swa-sp` (`e3798706-...`) and update `AZURE_AI_SP_CLIENT_SECRET` on the SWA.
+3. Bake `AZURE_AI_SP_*` and EasyAuth credentials into Bicep / azd post-provision hook so `azd up` from scratch produces a working deployment without manual `az staticwebapp appsettings set`.
+4. Delete v1 orchestrator (`src/foundry_agents/orchestrator.py`) + drop `azure-ai-agents` dep + delete the 3 classic agents in the old project. v2 has been serving prod since 2026-05-26 with no regressions. (Note: PR #51 added Cosmos-state persistence to v1 too in case rollback is ever needed — safe to delete now.)
+5. Verify the new `conversations` container is created in production (`azd provision` or manual Bicep deploy) — PR #51 added it but it must exist before the first prod write or upserts will 404.
 
 **Then:** Tackle [#31](https://github.com/gcordido/mentoring-match-agent/issues/31) (content safety for consent inputs) or kick off [#20](https://github.com/gcordido/mentoring-match-agent/issues/20) (configurable matching platform epic).
 
