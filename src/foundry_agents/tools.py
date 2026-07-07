@@ -126,8 +126,10 @@ class MentorTools:
 
     async def get_available_mentors(self) -> str:
         """
-        Get all mentors who have capacity for new mentees.
-        
+        Get all mentors eligible for matching (no seat-capacity cap for the
+        in-person event — every full-timer stays eligible regardless of
+        current_mentees/max_mentees).
+
         Returns:
             JSON string with list of available mentors and their profiles.
         """
@@ -267,11 +269,20 @@ class MentorTools:
         supply a score — if a `confidence_score` kwarg is passed for
         backward compatibility it is ignored.
 
+        Event mode has no seat-capacity cap — a full-timer may end up with
+        more than one intern — but unmatched full-timers are always
+        prioritized:
+          0. If the requested mentor already has a match, swap to the
+             best-scoring full-timer who doesn't have one yet (if any
+             exist). Only fall back to an already-matched full-timer once
+             every full-timer has at least one match.
+
         Quality gate (single forced retry, server-side):
-          1. Score the requested (mentee, mentor) pair.
+          1. Score the (mentee, mentor) pair from step 0.
           2. If score >= MATCH_QUALITY_THRESHOLD (env, default 0.6) →
              persist and return success.
-          3. If below threshold → re-rank the entire available pool.
+          3. If below threshold → re-rank the pool (still preferring
+             unmatched full-timers first).
              - If a different mentor in the pool scores HIGHER than
                the requested one AND clears the threshold, swap to
                that mentor and persist normally.
@@ -310,22 +321,40 @@ class MentorTools:
         if chosen_mentor is None:
             return json.dumps({"success": False, "error": "Mentor not found", "mentor_id": mentor_id})
 
+        # Event mode has no seat-capacity cap (a full-timer can take more
+        # than one intern), but we still want to spread interns across
+        # full-timers who don't have a match yet before doubling up on
+        # someone who is already matched.
+        all_mentors = await self.repository.get_available_mentors()
+
+        def _rank(pool):
+            scored = [(m, score_pair(m, mentee)["weighted_total"]) for m in pool]
+            scored.sort(key=lambda t: t[1], reverse=True)
+            return scored
+
+        if chosen_mentor.current_mentees > 0:
+            # The requested mentor already has a match — prefer the
+            # best-scoring full-timer who doesn't, if one exists.
+            unmatched_pool = [
+                m for m in all_mentors
+                if m.current_mentees == 0 and m.id != chosen_mentor.id
+            ]
+            ranked_unmatched = _rank(unmatched_pool)
+            if ranked_unmatched:
+                chosen_mentor, _ = ranked_unmatched[0]
+
         breakdown = score_pair(chosen_mentor, mentee)
         score = breakdown["weighted_total"]
         threshold = _quality_threshold()
         below_threshold = False
 
         if score < threshold:
-            # Forced single retry: re-rank the whole available pool.
-            available = await self.repository.get_available_mentors()
-            ranked = sorted(
-                (
-                    (m, score_pair(m, mentee)["weighted_total"])
-                    for m in available
-                ),
-                key=lambda t: t[1],
-                reverse=True,
-            )
+            # Forced single retry: re-rank the whole available pool, still
+            # preferring unmatched full-timers first, then falling back to
+            # already-matched ones if no unmatched candidate is available.
+            unmatched_pool = [m for m in all_mentors if m.current_mentees == 0]
+            candidates = unmatched_pool or all_mentors
+            ranked = _rank(candidates)
             if ranked:
                 top_mentor, top_score = ranked[0]
                 if top_score > score and top_score >= threshold:

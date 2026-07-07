@@ -116,12 +116,14 @@ class CosmosRepository:
         return [MentorProfile(**item) for item in items]
 
     async def get_available_mentors(self) -> list[MentorProfile]:
-        """Get mentors with available capacity."""
-        query = """
-            SELECT * FROM c 
-            WHERE c.partitionKey = 'mentor' 
-            AND c.current_mentees < c.max_mentees
+        """Get all mentors eligible to be matched.
+
+        No seat-capacity cap: for the in-person event every full-timer
+        remains eligible regardless of ``current_mentees``/``max_mentees``.
+        Prioritization between mentors with and without an existing match
+        is handled by the caller (see ``foundry_agents.tools.create_match``).
         """
+        query = "SELECT * FROM c WHERE c.partitionKey = 'mentor'"
         items = list(self.mentors_container.query_items(query=query, enable_cross_partition_query=True))
         return [MentorProfile(**item) for item in items]
 
