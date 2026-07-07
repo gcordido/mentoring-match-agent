@@ -113,5 +113,85 @@ resource conversationsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDataba
   }
 }
 
+// ---------------------------------------------------------------------
+// One-time in-person event matcher containers.
+//
+// Mirror the production containers above but hold a completely separate
+// mentor pool (curated attendee list) plus its own mentees/matches/
+// conversations, so the event never touches production program data.
+// The event-branch SWA preview environment points its
+// MENTORS_CONTAINER_NAME / MENTEES_CONTAINER_NAME / MATCHES_CONTAINER_NAME /
+// CONVERSATIONS_CONTAINER_NAME app settings at these container names; the
+// production app settings are left untouched (default names above).
+// Safe to delete after the event once it's over.
+// ---------------------------------------------------------------------
+
+resource eventMentorsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-11-15' = {
+  parent: database
+  name: 'event_mentors'
+  properties: {
+    resource: {
+      id: 'event_mentors'
+      partitionKey: {
+        paths: ['/partitionKey']
+        kind: 'Hash'
+      }
+      indexingPolicy: {
+        indexingMode: 'consistent'
+        automatic: true
+        includedPaths: [
+          { path: '/*' }
+        ]
+        excludedPaths: [
+          { path: '/"_etag"/?' }
+        ]
+      }
+    }
+  }
+}
+
+resource eventMenteesContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-11-15' = {
+  parent: database
+  name: 'event_mentees'
+  properties: {
+    resource: {
+      id: 'event_mentees'
+      partitionKey: {
+        paths: ['/partitionKey']
+        kind: 'Hash'
+      }
+    }
+  }
+}
+
+resource eventMatchesContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-11-15' = {
+  parent: database
+  name: 'event_matches'
+  properties: {
+    resource: {
+      id: 'event_matches'
+      partitionKey: {
+        paths: ['/partitionKey']
+        kind: 'Hash'
+      }
+    }
+  }
+}
+
+resource eventConversationsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-11-15' = {
+  parent: database
+  name: 'event_conversations'
+  properties: {
+    resource: {
+      id: 'event_conversations'
+      partitionKey: {
+        paths: ['/userId']
+        kind: 'Hash'
+      }
+      defaultTtl: 2592000
+    }
+  }
+}
+
 output endpoint string = cosmosDbAccount.properties.documentEndpoint
 output name string = cosmosDbAccount.name

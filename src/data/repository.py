@@ -22,10 +22,40 @@ class CosmosRepository:
         endpoint: Optional[str] = None,
         key: Optional[str] = None,
         database_name: str = "mentoring",
+        mentors_container_name: Optional[str] = None,
+        mentees_container_name: Optional[str] = None,
+        matches_container_name: Optional[str] = None,
+        conversations_container_name: Optional[str] = None,
     ):
         self.endpoint = endpoint or os.getenv("COSMOS_ENDPOINT")
         self.key = key or os.getenv("COSMOS_KEY")
         self.database_name = database_name
+
+        # Container names are overridable so a separate deployment (e.g. a
+        # one-time in-person-event matcher) can point at its own set of
+        # containers within the same Cosmos database, without touching the
+        # production `mentors`/`mentees`/`matches`/`conversations` data.
+        # Defaults preserve today's behavior exactly.
+        self.mentors_container_name = (
+            mentors_container_name
+            or os.getenv("MENTORS_CONTAINER_NAME")
+            or "mentors"
+        )
+        self.mentees_container_name = (
+            mentees_container_name
+            or os.getenv("MENTEES_CONTAINER_NAME")
+            or "mentees"
+        )
+        self.matches_container_name = (
+            matches_container_name
+            or os.getenv("MATCHES_CONTAINER_NAME")
+            or "matches"
+        )
+        self.conversations_container_name = (
+            conversations_container_name
+            or os.getenv("CONVERSATIONS_CONTAINER_NAME")
+            or "conversations"
+        )
 
         if not self.endpoint:
             raise ValueError("COSMOS_ENDPOINT is required")
@@ -50,11 +80,17 @@ class CosmosRepository:
             self.client = CosmosClient(self.endpoint, credential=credential)
 
         self.database = self.client.get_database_client(self.database_name)
-        self.mentors_container = self.database.get_container_client("mentors")
-        self.mentees_container = self.database.get_container_client("mentees")
-        self.matches_container = self.database.get_container_client("matches")
+        self.mentors_container = self.database.get_container_client(
+            self.mentors_container_name
+        )
+        self.mentees_container = self.database.get_container_client(
+            self.mentees_container_name
+        )
+        self.matches_container = self.database.get_container_client(
+            self.matches_container_name
+        )
         self.conversations_container = self.database.get_container_client(
-            "conversations"
+            self.conversations_container_name
         )
 
     # Mentor operations
