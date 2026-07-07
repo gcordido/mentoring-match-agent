@@ -102,7 +102,7 @@ export default function ChatView({ userName, userEmail, onLogout, onAdmin }: Cha
     <div className="chat-container">
       <header className="chat-header">
         <div className="header-left">
-          <h1><img src="/favicon.png" alt="" className="header-icon" /> Mentoring Match</h1>
+          <h1><img src="/favicon.png" alt="" className="header-icon" /> Find Your People</h1>
           <span className="user-badge">{userName}</span>
         </div>
         <div className="header-actions">

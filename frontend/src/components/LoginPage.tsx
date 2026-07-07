@@ -21,7 +21,7 @@ export default function LoginPage() {
       <div className="login-brand">
         <img src={maracasImg} alt="Maracas" className="login-logo" />
         <h1>
-          Mentoring <span className="accent">Match</span>
+          Find Your <span className="accent">People</span>
         </h1>
         <p className="subtitle">HOLA &amp; SOMOS at Microsoft</p>
       </div>
